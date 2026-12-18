@@ -213,6 +213,14 @@ GNOME and the kpui apps all work, and kpui's apps also work with Nextcloud or an
 Whether this server implements DAV itself on top of its store or ships a DAV server beside it
 with shared sign-in is decided when the slice starts (D3 in the roadmap).
 
+## Chat
+
+Chat is Matrix (roadmap D1, B15), so this server implements none of it. It runs a Tuwunel
+homeserver beside itself with federation off, is that homeserver's OpenID Connect provider
+(one account for notes, files and chat), and gives it the same push path (ntfy as the Matrix
+push gateway). Messages in encrypted rooms are ciphertext on the homeserver; the kpui app
+encrypts with Trixnity. The sync engine is not used for chat: Matrix has its own.
+
 ## Operations
 
 - `/healthz` (the process lives) and `/readyz` (the database and the blob store answer), both

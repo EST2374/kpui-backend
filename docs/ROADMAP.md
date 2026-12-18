@@ -17,7 +17,7 @@ keeps the app's side.
 - [ ] B4 The first slice in kpui: notes and tasks sync · Depends on: B3 (work in kpui)
 - [ ] B5 Operations and privacy baseline · Depends on: B2 · Mirrors: kpui#219 (server side), kpui#269 (server side)
 
-### Phase 2: files, photos, push, sharing
+### Phase 2: files, photos, push, sharing, chat
 
 - [ ] B6 Blob storage and resumable uploads · Depends on: B2
 - [ ] B7 Shared spaces for a family · Depends on: B2
@@ -26,30 +26,41 @@ keeps the app's side.
 - [ ] B10 Push without Google (UnifiedPush) · Depends on: B2 · Mirrors: kpui#217 (server side)
 - [ ] B11 Passkeys, adding a device by QR code, API tokens · Depends on: B1
 - [ ] B12 End-to-end encryption · Depends on: B7, B6
+- [ ] B15 Chat on Matrix: a homeserver of our own without federation · Depends on: B0, B1 (sign-in through B1's accounts) · Mirrors: kpui#220 (C11)
 
-### Phase 3: contacts, calendar, chat, a hosted server
+### Phase 3: contacts, calendar, a hosted server
 
 - [ ] B13 Contacts over CardDAV · Depends on: B1, D3 · Mirrors: kpui#233 (contacts sync)
 - [ ] B14 Calendar over CalDAV · Depends on: B13 · Mirrors: kpui#233 (calendar sync)
-- [ ] B15 Chat · Depends on: D1 · Mirrors: kpui#220 (C11), MESSENGER-ROADMAP C12
 - [ ] B16 A hosted server in the EU · Depends on: B5, B10, B12
 
 Work order: B0 to B5 in order make the MVP; B4 is the moment the backend becomes real for an
-app. Phase 2 follows the apps' needs (kpui's W4 Files and the photos app first).
+app. Phase 2 follows the apps' needs (kpui's W4 Files and the photos app first); B15's
+homeserver can start as soon as B0 is in, since kpui's messenger (C2, C11) needs a server to
+sign in to.
+
+## Decisions taken
+
+- **D1 · Chat is Matrix, on a homeserver of our own without federation** (the maintainer,
+  2026-12-18). kpui's messenger stays as `docs/MESSENGER-ROADMAP.md` designs it (Trixnity in the
+  app). This repository runs the homeserver (Tuwunel) and its push path; it implements no chat
+  of its own. Federation stays off at first: every message, member list and file stays on the
+  own server, and erasure (GDPR Art. 17) is complete, which it cannot be once copies sit on
+  other servers (Matrix's MSC4025). kpui-backend becomes the homeserver's OpenID Connect
+  provider, so one account signs in to both. Turning federation on later is a configuration
+  change plus a new privacy notice, and a decision of its own.
 
 ## Open decisions
 
-- **D1 · Chat: Matrix or our own.** kpui's `docs/MESSENGER-ROADMAP.md` chose Matrix (Trixnity
-  in the app, a Synapse or Tuwunel homeserver). If that holds, this repository runs the
-  homeserver, its push gateway and the hosting (kpui#220, C12) and does not implement chat.
-  If not, chat becomes a module on the sync engine with WebSockets. The maintainer decides
-  before B15.
 - **D2 · Search.** Server-side full-text search (SQLite FTS5, PostgreSQL `tsvector`) works only
   on plaintext; with E2EE, search moves to the device. Decide with B12 whether the server
   keeps an index at all.
 - **D3 · CardDAV and CalDAV: our own or beside us.** Implement DAV in Kotlin on the sync store
   (one account, one backup, the apps may use either protocol), or run an existing DAV server
   (Radicale) beside the backend with shared sign-in. Decide when B13 starts.
+- **D4 · Federation for the chat.** Off since D1. Turning it on lets users reach anyone on
+  Matrix, but copies of rooms then live on other servers, beyond erasure. Decide only when
+  someone needs it, with a privacy notice that says so.
 
 ## Items
 
@@ -157,8 +168,9 @@ them.
 
 Devices register a UnifiedPush endpoint; the server sends content-free messages (RFC 8030,
 encrypted with RFC 8291 when the device gives keys); an ntfy server in the Compose file for
-people who host their own distributor. Server side of kpui#217 (C8): if D1 is Matrix, the
-Matrix push gateway runs here as well.
+people who host their own distributor. Server side of kpui#217 (C8): the homeserver of B15
+pushes to the same ntfy, which also serves as the Matrix push gateway for UnifiedPush, so
+there is one push path for everything.
 
 ### B11 · Passkeys, adding a device by QR code, API tokens
 
@@ -181,16 +193,37 @@ and kpui's apps also work with other CardDAV servers.
 CalDAV for calendars and tasks (VTODO), recurring events and time zones; a kpui calendar app
 uses it, and tasks may move from B3's collection to VTODO if the app wants that.
 
-### B15 · Chat
+### B15 · Chat on Matrix: a homeserver of our own without federation
 
-After D1. With Matrix: the homeserver (Tuwunel or Synapse), the Matrix Authentication Service,
-the push gateway and the deployment guide under `deploy/matrix/` (kpui#220, C11), and the
-hosted server's Matrix part (C12). Without Matrix: a chat module on the sync engine with
-WebSockets, read receipts and an offline queue.
+The server side of kpui's messenger (D1). This repository implements no chat; it runs and
+configures a Matrix homeserver beside kpui-backend. This is kpui's C11, moved here.
+
+- **Homeserver: Tuwunel** (Rust, one binary, an embedded database), in `deploy/compose.yaml`
+  as the `matrix` profile, configured in `deploy/matrix/`. Synapse stays the fallback if a
+  feature the app needs is missing (Simplified Sliding Sync, the admin API); the check below
+  says so.
+- **Federation off**: no federation listener, no `/.well-known/matrix/server`, a server name of
+  its own (`matrix.<domain>`), so nothing leaves the installation (D4 to change that).
+- **One account**: kpui-backend gets an OpenID Connect provider (authorization code with
+  PKCE, discovery, a signing key rotated by the server), and Tuwunel signs users in through it.
+  Accounts that sign up in kpui-backend can chat; deactivating one there deactivates the Matrix
+  account with erasure. Registration on the homeserver itself is closed.
+- **Push**: the homeserver's pushes go to B10's ntfy, which serves as the Matrix push gateway
+  for UnifiedPush; without B10, kpui's messenger keeps its foreground sync.
+- **Tests**: `./gradlew :server:matrixTest` starts the `matrix` profile, signs in `alice` and
+  `bob` through the OIDC provider and sends a message between them with a Matrix client
+  library in the test; not part of `verify`. kpui's messenger module runs its integration tests
+  against the same profile.
+- **Backups and erasure**: `deploy/backup.sh` covers the homeserver's database and media;
+  account export (B5) links to Matrix's own key export in the app, since the server cannot read
+  encrypted rooms.
+- Check: kpui's messenger signs in on the desktop and on the phone with the same account as
+  kpui Notes, writes between `alice` and `bob` in an encrypted room, and nothing reaches another
+  server (the test of B5 extended to the homeserver's container).
 
 ### B16 · A hosted server in the EU
 
 The server for people who do not host their own, as kpui's MESSENGER-ROADMAP C12 describes for
-Matrix: Hetzner in Germany, everything in `deploy/` (OpenTofu, Compose), encrypted off-site
+Matrix (its homeserver without federation, like B15, until D4 says otherwise): Hetzner in Germany, everything in `deploy/` (OpenTofu, Compose), encrypted off-site
 backups with a tested restore, monitoring that stays on the server, legal pages reviewed by
 someone who knows the law, registration with limits.

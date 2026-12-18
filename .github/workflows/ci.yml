@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The workflow only reads the repository; pull requests from forks get no write access either way.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lint the API contract
+        run: npx --yes @redocly/cli@2 lint api/openapi.yaml
+
+  # The Gradle build arrives with roadmap item B0. Until then this job only says so, so that
+  # branch protection can already require it by name.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: hashFiles('gradlew') != ''
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        if: hashFiles('gradlew') != ''
+      - name: Tests and checks on ${{ matrix.db }}
+        if: hashFiles('gradlew') != ''
+        # Testcontainers starts PostgreSQL with the runner's Docker.
+        run: ./gradlew verify -Pdb=${{ matrix.db }}
+      - name: No Gradle build yet
+        if: hashFiles('gradlew') == ''
+        run: echo "No Gradle build yet (roadmap B0); only the contract is checked."

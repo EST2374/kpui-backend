@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+.DS_Store
+
+# The development server's database and blobs, and local secrets
+/data/
+.env
+.claude/settings.local.json

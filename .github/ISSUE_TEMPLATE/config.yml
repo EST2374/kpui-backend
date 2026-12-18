@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/EST2374/kpui-backend/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
+  - name: A problem in an app (screens, crashes, the phone)
+    url: https://github.com/EST2374/kpui/issues/new/choose
+    about: Apps and the UI framework live in the kpui repository.
+  - name: Roadmap
+    url: https://github.com/EST2374/kpui-backend/blob/main/docs/ROADMAP.md
+    about: Planned work with designs and acceptance criteria; each open item has an issue.

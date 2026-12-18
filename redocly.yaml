@@ -1,0 +1,12 @@
+# Lint rules for api/openapi.yaml: Redocly's recommended set, with three exceptions.
+extends:
+  - recommended
+rules:
+  # The payload schemas of the sync collections (NotePayload, ...) and ChangeEvent are not
+  # referenced by an operation: Entity.payload is generic so that new collections stay additive.
+  # They are part of the contract all the same, and the client generator turns them into types.
+  no-unused-components: off
+  # The only server listed is the local development one, on purpose: every installation has its own.
+  no-server-example.com: off
+  # /healthz and /readyz have no client errors to describe.
+  operation-4xx-response: off

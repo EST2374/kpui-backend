@@ -1,0 +1,1006 @@
+openapi: 3.1.0
+info:
+  title: kpui-backend API
+  version: 0.1.0
+  summary: The self-hosted server behind the kpui apps.
+  description: |
+    The contract between kpui-backend and its clients. It is the only source of the API: the
+    server's tests validate every response against it, and the kpui apps generate their
+    Kotlin Multiplatform client from a copy of it.
+
+    Conventions:
+    - Ids are UUIDv7 strings. Times are RFC 3339 in UTC. JSON fields are `snake_case`.
+    - Errors are `application/problem+json` (RFC 9457) with a stable `code`.
+    - Lists page with an opaque `cursor` and a `limit`; responses carry `next_cursor`.
+    - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
+      tolerate unknown values of enums marked as extensible.
+
+    Status 0.1.0: the MVP's routes (accounts, devices, sync, notes and tasks). Everything is a
+    design until the roadmap's items B1 to B5 implement it.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: http://localhost:8080
+    description: Local development (docker compose up)
+tags:
+  - name: health
+    description: Liveness and readiness, without authentication.
+  - name: auth
+    description: Signing in and out, tokens, registration with an invite.
+  - name: account
+    description: The signed-in account, its export and its erasure.
+  - name: devices
+    description: The account's device sessions.
+  - name: spaces
+    description: Containers of synced data and their members.
+  - name: sync
+    description: The generic offline-first sync engine every collection uses.
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: The process is alive.
+      security: []
+      responses:
+        "200":
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      operationId: getReadiness
+      tags: [health]
+      summary: The database and the blob store answer.
+      security: []
+      responses:
+        "200":
+          description: Ready to serve requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: Not ready; the body says nothing about why, the log does.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in a device with a username and a password.
+      description: Creates a device session and returns its tokens. Rate-limited per client address and per username.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Create an account with an invite token and sign in the device.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and device signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshSession
+      tags: [auth]
+      summary: Exchange a refresh token for new tokens.
+      description: |
+        Rotates the refresh token. Presenting a refresh token that was already exchanged
+        revokes the whole device session (it was copied) and answers 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: New tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: End the current device session.
+      responses:
+        "204":
+          description: Signed out; both tokens are invalid.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/account:
+    get:
+      operationId: getAccount
+      tags: [account]
+      summary: The signed-in account.
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      operationId: deleteAccount
+      tags: [account]
+      summary: Erase the account and its data (GDPR Art. 17).
+      description: |
+        Deletes the account, its personal space, the entities and blobs of spaces where it was
+        the only member, and all its sessions, at once and without tombstones. Requires the
+        password again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "204":
+          description: Erased.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/account/export:
+    post:
+      operationId: exportAccount
+      tags: [account]
+      summary: Export everything stored for the account (GDPR Art. 15 and 20).
+      description: A ZIP with the account, its devices and every entity of its spaces as JSON, plus the original blobs.
+      responses:
+        "200":
+          description: The export.
+          content:
+            application/zip:
+              schema:
+                type: string
+                contentMediaType: application/zip
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/devices:
+    get:
+      operationId: listDevices
+      tags: [devices]
+      summary: The account's signed-in devices.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of devices, the current one included.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/devices/current:
+    get:
+      operationId: getCurrentDevice
+      tags: [devices]
+      summary: The device this request comes from.
+      responses:
+        "200":
+          description: The current device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/devices/{device_id}:
+    parameters:
+      - name: device_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    patch:
+      operationId: renameDevice
+      tags: [devices]
+      summary: Rename a device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceUpdate"
+      responses:
+        "200":
+          description: The renamed device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: revokeDevice
+      tags: [devices]
+      summary: Sign a device out; its tokens stop working at once.
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/spaces:
+    get:
+      operationId: listSpaces
+      tags: [spaces]
+      summary: The spaces the account can read.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of spaces; the personal space is always among them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpacePage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/sync/changes:
+    get:
+      operationId: pullChanges
+      tags: [sync]
+      summary: The changes since a sync token.
+      description: |
+        Returns the latest state of every entity that changed since `token` in the spaces the
+        account can read, in sequence order per space, at most `limit`. Repeat with the
+        returned token while `has_more` is true. Without a token the client gets everything.
+        `reset: true` means the token can no longer be served (a restore, or purged
+        tombstones): the response then is the start of a full snapshot, and once it is
+        complete the client drops local entities that were not in it, except changes it has
+        not pushed yet.
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: The opaque token of the last pull. Omit for a first sync.
+          schema:
+            type: string
+            maxLength: 4096
+        - name: collections
+          in: query
+          required: false
+          description: Comma-separated collections to include; all the client knows if omitted.
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 50
+            items:
+              $ref: "#/components/schemas/CollectionName"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 500
+      responses:
+        "200":
+          description: A batch of changes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeBatch"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/sync/push:
+    post:
+      operationId: pushChanges
+      tags: [sync]
+      summary: Apply the device's changes.
+      description: |
+        Mutations are applied in order, each atomically on its own. The response has one
+        result per mutation, in the same order. Retrying with the same `mutation_id` returns
+        the first result instead of applying twice, for 30 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushRequest"
+      responses:
+        "200":
+          description: One result per mutation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/events:
+    get:
+      operationId: streamEvents
+      tags: [sync]
+      summary: A Server-Sent Events stream of change notifications.
+      description: |
+        Each `changed` event carries a `ChangeEvent` (a space and its new sequence) and no
+        content; the client pulls. A comment line every 25 seconds keeps proxies from closing
+        the stream.
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Lines of `event:` and `data:`; the data of a `changed` event is a `ChangeEvent` as JSON.
+              x-event-data:
+                $ref: "#/components/schemas/ChangeEvent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: An opaque access token from login, register or refresh.
+
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `next_cursor` of the previous page.
+      schema:
+        type: string
+        maxLength: 1024
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+
+  responses:
+    BadRequest:
+      description: The request is malformed or invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: Missing, expired or revoked credentials.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: Not allowed, for example an invalid invite or a wrong password confirmation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: No such resource for this account.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: The resource exists already, for example a taken username.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PayloadTooLarge:
+      description: The request is larger than the server accepts.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyRequests:
+      description: Rate limit reached; retry after the `Retry-After` header's seconds.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Id:
+      type: string
+      format: uuid
+      description: A UUIDv7.
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC.
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a stable machine-readable code.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          description: |
+            Stable and extensible; clients must handle unknown codes by `status`. Known codes:
+            `request.invalid`, `request.too_large`, `auth.invalid_credentials`,
+            `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
+            `auth.username_taken`, `auth.password_mismatch`, `rate_limited`, `not_found`,
+            `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
+            `sync.unknown_collection`.
+          examples: [auth.invalid_credentials]
+        errors:
+          type: array
+          description: Field errors of a `request.invalid` problem.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    Platform:
+      type: string
+      description: Extensible; clients must tolerate unknown values.
+      enum: [android, linux, windows, macos, web, other]
+
+    DeviceInfo:
+      type: object
+      required: [name, platform]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Chosen by the user or the app, for example "Laptop".
+        platform:
+          $ref: "#/components/schemas/Platform"
+
+    LoginRequest:
+      type: object
+      required: [username, password, device]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          writeOnly: true
+        device:
+          $ref: "#/components/schemas/DeviceInfo"
+    RegisterRequest:
+      type: object
+      required: [invite_token, username, display_name, password, device]
+      properties:
+        invite_token:
+          type: string
+          maxLength: 256
+          writeOnly: true
+        username:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9._-]{1,31}$"
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 10
+          maxLength: 1024
+          writeOnly: true
+        device:
+          $ref: "#/components/schemas/DeviceInfo"
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          maxLength: 256
+          writeOnly: true
+    ConfirmPassword:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+    Session:
+      type: object
+      required: [access_token, access_expires_at, refresh_token, refresh_expires_at, account, device]
+      properties:
+        access_token:
+          type: string
+        access_expires_at:
+          $ref: "#/components/schemas/Timestamp"
+        refresh_token:
+          type: string
+        refresh_expires_at:
+          $ref: "#/components/schemas/Timestamp"
+        account:
+          $ref: "#/components/schemas/Account"
+        device:
+          $ref: "#/components/schemas/Device"
+
+    Account:
+      type: object
+      required: [id, username, display_name, role, personal_space_id, created_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        username:
+          type: string
+        display_name:
+          type: string
+        role:
+          type: string
+          description: Extensible.
+          enum: [admin, member]
+        personal_space_id:
+          $ref: "#/components/schemas/Id"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+
+    Device:
+      type: object
+      required: [id, name, platform, created_at, last_seen_on, current]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+        platform:
+          $ref: "#/components/schemas/Platform"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        last_seen_on:
+          type: string
+          format: date
+          description: The day only, by design (data minimisation).
+        current:
+          type: boolean
+          description: True for the device that made this request.
+    DeviceUpdate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+    DevicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+        next_cursor:
+          type: string
+
+    Space:
+      type: object
+      required: [id, kind, name, role]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        kind:
+          type: string
+          description: Extensible; `shared` comes with roadmap item B7.
+          enum: [personal, shared]
+        name:
+          type: string
+        role:
+          type: string
+          description: The account's role in the space. Extensible.
+          enum: [owner, editor, viewer]
+    SpacePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Space"
+        next_cursor:
+          type: string
+
+    CollectionName:
+      type: string
+      pattern: "^[a-z][a-z0-9_]{0,47}$"
+      description: |
+        A collection of the sync engine. Known: `notes`, `note_folders`, `tasks`,
+        `task_lists`. The payload schema of each is `NotePayload`, `NoteFolderPayload`,
+        `TaskPayload` and `TaskListPayload`. More come with later roadmap items; clients
+        skip entities of collections they do not know.
+    PayloadFormat:
+      type: string
+      description: |
+        `json`: the payload is the collection's schema, readable by the server.
+        `e2ee-v1`: the payload is base64url ciphertext under `key_id` (roadmap B12).
+        Extensible.
+      enum: [json, e2ee-v1]
+    Revision:
+      type: integer
+      format: int64
+      minimum: 1
+      description: The space sequence number at which the entity last changed.
+
+    Entity:
+      type: object
+      required: [space_id, collection, id, rev, deleted, updated_at]
+      properties:
+        space_id:
+          $ref: "#/components/schemas/Id"
+        collection:
+          $ref: "#/components/schemas/CollectionName"
+        id:
+          $ref: "#/components/schemas/Id"
+        rev:
+          $ref: "#/components/schemas/Revision"
+        deleted:
+          type: boolean
+          description: A tombstone; `payload` is absent.
+        payload_format:
+          $ref: "#/components/schemas/PayloadFormat"
+        key_id:
+          type: string
+          maxLength: 128
+          description: The space key that encrypted the payload, for `e2ee-v1`.
+        payload:
+          description: The collection's payload object for `json`, a base64url string for `e2ee-v1`.
+          oneOf:
+            - type: object
+            - type: string
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_by_device:
+          $ref: "#/components/schemas/Id"
+    ChangeBatch:
+      type: object
+      required: [changes, token, has_more, reset]
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entity"
+        token:
+          type: string
+          description: Opaque; send it with the next pull.
+        has_more:
+          type: boolean
+        reset:
+          type: boolean
+          description: The old token could not be served; this pull starts a full snapshot.
+
+    Mutation:
+      type: object
+      required: [mutation_id, space_id, collection, id, op]
+      properties:
+        mutation_id:
+          $ref: "#/components/schemas/Id"
+        space_id:
+          $ref: "#/components/schemas/Id"
+        collection:
+          $ref: "#/components/schemas/CollectionName"
+        id:
+          $ref: "#/components/schemas/Id"
+        op:
+          type: string
+          enum: [put, delete]
+        base_rev:
+          description: |
+            The revision the change was made on; null for a new entity; "*" to win over
+            whatever the server has (last writer wins).
+          oneOf:
+            - $ref: "#/components/schemas/Revision"
+            - type: "null"
+            - type: string
+              const: "*"
+        payload_format:
+          $ref: "#/components/schemas/PayloadFormat"
+        key_id:
+          type: string
+          maxLength: 128
+        payload:
+          description: Required for `put`, absent for `delete`.
+          oneOf:
+            - type: object
+            - type: string
+    PushRequest:
+      type: object
+      required: [mutations]
+      properties:
+        mutations:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/Mutation"
+    MutationResult:
+      type: object
+      required: [mutation_id, status]
+      properties:
+        mutation_id:
+          $ref: "#/components/schemas/Id"
+        status:
+          type: string
+          description: |
+            `applied`: `rev` is the new revision. `conflict`: `current` is the server's
+            version; merge and push again with its `rev` as `base_rev`. `rejected`: `problem`
+            says why; resending the same mutation will not help.
+          enum: [applied, conflict, rejected]
+        rev:
+          $ref: "#/components/schemas/Revision"
+        current:
+          $ref: "#/components/schemas/Entity"
+        problem:
+          $ref: "#/components/schemas/Problem"
+    PushResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/MutationResult"
+
+    ChangeEvent:
+      type: object
+      required: [space_id, seq]
+      properties:
+        space_id:
+          $ref: "#/components/schemas/Id"
+        seq:
+          $ref: "#/components/schemas/Revision"
+
+    FieldClock:
+      type: object
+      description: |
+        Hybrid logical clock values per field name, written by clients for per-field
+        last-writer-wins merges. The server stores them and never interprets them.
+      additionalProperties:
+        type: string
+        maxLength: 64
+
+    NotePayload:
+      type: object
+      description: |
+        Collection `notes`. Merge rule: `body` by three-way merge against the client's base,
+        keeping a conflict copy when it cannot merge cleanly; every other field by
+        `field_clock`.
+      required: [title, body]
+      properties:
+        title:
+          type: string
+          maxLength: 1000
+        body:
+          type: string
+          description: Markdown.
+          maxLength: 1000000
+        folder_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        tags:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 100
+        pinned:
+          type: boolean
+          default: false
+        trashed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    NoteFolderPayload:
+      type: object
+      description: "Collection `note_folders`. Merge rule: every field by `field_clock`."
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        parent_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    TaskPayload:
+      type: object
+      description: |
+        Collection `tasks`. Merge rule: every field by `field_clock`; `checklist` items by
+        their own ids, each merged by its fields. Reminders fire on the devices; the server
+        only stores them.
+      required: [title, done]
+      properties:
+        title:
+          type: string
+          maxLength: 1000
+        notes:
+          type: string
+          maxLength: 100000
+        done:
+          type: boolean
+        completed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        list_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        due:
+          description: A date, or a local date and time in a time zone.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [date]
+              properties:
+                date:
+                  type: string
+                  format: date
+                time:
+                  type: string
+                  pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                time_zone:
+                  type: string
+                  description: An IANA time zone, for example Europe/Vienna.
+                  maxLength: 64
+        reminders:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Timestamp"
+        checklist:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [id, text, done]
+            properties:
+              id:
+                $ref: "#/components/schemas/Id"
+              text:
+                type: string
+                maxLength: 1000
+              done:
+                type: boolean
+        order:
+          type: string
+          maxLength: 64
+          description: A fractional index, so reordering changes one task only.
+        trashed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    TaskListPayload:
+      type: object
+      description: "Collection `task_lists`. Merge rule: every field by `field_clock`."
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        order:
+          type: string
+          maxLength: 64
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"

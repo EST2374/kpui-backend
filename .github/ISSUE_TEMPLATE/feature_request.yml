@@ -1,0 +1,26 @@
+name: Feature request
+description: An app needs an API, a field, a sync guarantee or an operations feature the server lacks.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What the app or the operator is trying to do, and what stands in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: A sketch of the routes or the collection, as it would go into api/openapi.yaml.
+  - type: input
+    id: kpui
+    attributes:
+      label: kpui issue
+      description: The app's issue in EST2374/kpui that needs this, if any.
+  - type: input
+    id: roadmap
+    attributes:
+      label: Roadmap item
+      description: If it belongs to an item in docs/ROADMAP.md, which one (for example B3).

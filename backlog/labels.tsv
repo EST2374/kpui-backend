@@ -1,0 +1,25 @@
+bug	d73a4a	Something is wrong
+enhancement	a2eeef	New feature or request
+docs	0075ca	Documentation
+question	d876e3	A decision or more information is needed
+security	b60205	Security or privacy
+good first issue	7057ff	Good for newcomers
+help wanted	008672	Extra attention is needed
+priority:P0	b60205	Needed for the MVP
+priority:P1	d93f0b	Next after the MVP
+priority:P2	fbca04	Later
+area:api	1d76db	The contract and the routes
+area:db	1d76db	Schema, migrations, both dialects
+area:storage	1d76db	Blob storage
+area:security	1d76db	Authentication, access control, limits
+area:ops	1d76db	Deployment, backups, CI
+track:auth	0e8a16	Accounts, devices, tokens
+track:sync	0e8a16	The sync engine
+track:notes	0e8a16	Notes and tasks
+track:files	0e8a16	Files (Drive)
+track:photos	0e8a16	Photos
+track:pim	0e8a16	Contacts and calendar
+track:push	0e8a16	Push without Google
+track:messenger	0e8a16	Chat
+track:privacy	0e8a16	GDPR, export, erasure, E2EE
+track:ops	0e8a16	Operations and hosting

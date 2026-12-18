@@ -1,0 +1,226 @@
+# Architecture
+
+Short on purpose: what the server is made of, the decisions behind it, and the two designs
+every module builds on (authentication and sync). Details belong in the code's KDoc and in
+`api/openapi.yaml`.
+
+## Goals and limits
+
+- **Self-hosted first.** One program and one SQLite file serve a family on a small box
+  (a Raspberry Pi 4 or the cheapest cloud server). The same program with PostgreSQL and
+  S3-compatible storage serves more people. Nothing calls home, nothing needs a third party.
+- **Offline-first apps.** The kpui apps keep their data on the device and sync when they can.
+  The server is the meeting point of a user's devices and of the people they share with, not
+  the place where an app's logic lives.
+- **Optional for the apps.** Every app works without an account (kpui's rule X4). Where a
+  standard exists (CalDAV, CardDAV, UnifiedPush, Matrix), the apps speak it and any server
+  works.
+- **Private by design.** The GDPR's principles (`docs/PRIVACY.md`) shape the schema; the
+  protocol is ready for end-to-end encryption, so that a later version can keep the server
+  from reading content at all.
+
+## Stack
+
+| Part | Choice | Why |
+| --- | --- | --- |
+| Language | Kotlin on the JVM (21, LTS) | The clients are Kotlin Multiplatform: one language, one serialization library (kotlinx.serialization), the same agents and reviewers. The JVM has mature libraries for everything below (JDBC, Argon2, image decoding, EXIF). |
+| HTTP | Ktor 3 (server, Netty engine) | Kotlin-first and small, coroutines throughout, built-in SSE, WebSockets, rate limiting, bearer authentication. Spring Boot would cost a second of start-up and hundreds of MB more for features we do not use. |
+| Database | SQLite (default) and PostgreSQL, through JDBC with Exposed's SQL DSL, Flyway migrations, HikariCP | SQLite makes a family installation one file to back up. PostgreSQL scales writes and is what hosters offer. Exposed speaks both dialects; the DSL (not the DAO layer) keeps queries explicit. |
+| Blobs | `BlobStore` interface: the file system, or S3 (MinIO, Hetzner Object Storage, Garage) | Metadata in the database, bytes outside it; backups of the two are separate and consistent by content hash. |
+| Passwords | Argon2id (Bouncy Castle) | Current recommendation (OWASP, RFC 9106). |
+| Images | ImageIO with TwelveMonkeys (JPEG, WebP), metadata-extractor (EXIF) | Pure JVM, no native libraries in the image. HEIC waits for a need. |
+| Logs | SLF4J with Logback's JSON encoder | Structured logs without another dependency. |
+| Packaging | A fat JAR in a `jlink`ed runtime: a container image of about 80 MB, about 150 MB of memory at rest | Runs where Docker runs; the same JAR runs with a plain `java -jar`. GraalVM native image stays an option once the dependencies allow it. |
+| Tests | kotlin.test with JUnit 5, Ktor's `testApplication`, Testcontainers for PostgreSQL, an OpenAPI response validator | Every test runs on both databases; every response is checked against the contract. |
+
+Go or Rust would use less memory, but the clients, the people and the agents working on them
+are Kotlin, and the server's load (a family's notes and photos) does not need it. That trade
+was chosen deliberately; it is the first thing to revisit if the server must run on a
+512 MB device.
+
+## Modules
+
+```
+server ──► notes, files, photos, pim, push, privacy   (feature modules: never depend on each other)
+             └──► sync, blobs, auth ──► db, core
+```
+
+- `core`: ids, the clock, problem details, pagination, configuration (HOCON with environment
+  overrides, `KPUI_*`).
+- `db`: the data source per dialect, the migrations, transactions. SQLite runs in WAL mode with
+  one writer connection and a pool of readers.
+- `auth`: accounts, device sessions, tokens, invites, rate limits.
+- `sync`: spaces, entities, push and pull, tombstones, the change feed and its events.
+- Feature modules define collections and their own server-side work (thumbnails, reminders as
+  push, DAV) on top of `sync` and `blobs`.
+- `server`: reads the configuration, runs the migrations, installs the modules' routes, serves
+  `/healthz` and `/readyz`.
+
+## API
+
+- REST over HTTPS with JSON, described in `api/openapi.yaml` (OpenAPI 3.1), versioned in the
+  path: `/api/v1/...`. The contract is the source; tests validate responses against it, and the
+  kpui client is generated from a copy of it (see the workspace's `AGENTS.md`).
+- Ids are UUIDv7 strings; times are RFC 3339 in UTC; JSON fields are `snake_case`.
+- Errors are `application/problem+json` (RFC 9457) with a stable machine-readable `code`.
+- Lists page with an opaque `cursor` and a `limit` (default 100, at most 500); the response
+  carries `next_cursor` when there is more.
+- Change notifications are Server-Sent Events (`/api/v1/events`); WebSockets only where a
+  module needs both directions at low latency.
+- Requests carry a `User-Agent` of the form `kpui-<app>/<version> (<platform>)` and nothing
+  else that identifies the device.
+
+## Authentication and devices
+
+- **Accounts** have a username, a display name, an Argon2id password hash and a role (`admin`
+  or `member`). No e-mail address is needed. The first account comes from a one-time setup
+  token printed at the first start (or `kpui-backend admin create-user`); others join with an
+  invite token an admin makes. So a family installation needs no mail server and keeps no
+  addresses.
+- **A device session per device.** Signing in names the device (`Pixel 8`, `Laptop`) and its
+  platform and returns an access token (1 hour) and a refresh token (90 days, renewed with
+  each use). Both are random 256-bit values; the database keeps only their SHA-256. Every
+  refresh rotates the refresh token; presenting an old one again revokes the whole session,
+  since that means it was copied.
+- **Opaque tokens, not JWTs.** Removing a device must log it out at once, and a self-hosted
+  server should not have a signing key to manage. A token lookup is one indexed read, cached
+  for a few seconds.
+- **Devices** are listed with their name, platform, when they were added and the day they were
+  last seen; any device can revoke another (`DELETE /api/v1/devices/{id}`).
+- **Rate limits** (Ktor's `RateLimit`): sign-in and registration per client address and per
+  username with growing delays; every other route per session. Addresses are kept in memory
+  for the window only, never stored or logged.
+- **Later (B11):** passkeys (WebAuthn) as a second way to sign in, adding a device by scanning
+  a QR code on a signed-in one, TOTP, and API tokens with scopes for scripts. Passwords stay,
+  because phones without Google's services may have no passkey provider.
+
+## Sync
+
+One engine for every kind of data the apps keep offline. A module only defines a
+*collection*: its name, the JSON schema of its payload, and limits.
+
+### Data model
+
+- A **space** holds data and has members. Every account has a personal space; shared spaces
+  (a family's shopping list, a shared album) come in phase 2. Access is decided per space.
+- An **entity** is one item of a collection in a space: `id` (UUIDv7, made by the client, so
+  it can be created offline), `collection`, `rev`, `deleted`, `payload`, `payload_format`
+  (`json` or `e2ee-v1`), `key_id` (for encrypted payloads), `updated_at` and the device that
+  changed it last.
+- Every space has a **sequence**: a counter that grows by one with every change in it. A
+  change stores the new value as the entity's `seq`, and the entity's `rev` is that same
+  number. So `rev` says which version an entity is, and `seq` orders all changes of a space.
+  The counter is taken in the writing transaction (SQLite's single writer; on PostgreSQL an
+  `UPDATE ... RETURNING` on the space's row), so it has no gaps visible to readers.
+
+### Pulling changes
+
+`GET /api/v1/sync/changes?token=...&collections=notes,tasks&limit=500`
+
+- The **sync token** is opaque to clients. Inside it is a version, the server's `epoch` and,
+  per space the account can read, the last `seq` the client has. Without a token the client
+  gets everything (a first sync).
+- The answer lists the entities whose `seq` is above the token's, in `seq` order per space, at
+  most `limit`, with the new token and `has_more`. A client repeats until `has_more` is false.
+- An entity appears once per pull with its latest state, however often it changed: the client
+  wants the result, not the history.
+- `reset: true` tells the client its token can no longer be served: the server was restored
+  from a backup (its `epoch` changed), or tombstones newer than the token were purged. The
+  client then takes a full snapshot and drops local entities that are not in it, except
+  changes it has not pushed yet.
+
+### Pushing changes
+
+`POST /api/v1/sync/push` with a list of mutations, each `{mutation_id, space_id, collection,
+id, op: put|delete, base_rev, payload, payload_format, key_id}`.
+
+- Mutations are applied in order, each atomically on its own; the answer has one result per
+  mutation: `applied` (with the new `rev`), `conflict` (with the entity as the server has it),
+  or `rejected` (with a problem: too large, no access, invalid payload).
+- **Idempotent:** `mutation_id` is a UUID the device makes once per change. The server
+  remembers results per device for 30 days, so a retry after a lost answer returns the first
+  result instead of applying twice. The device's offline queue can always simply resend.
+- **Optimistic concurrency:** `base_rev` is the `rev` the device's change was made on (`null`
+  for a new entity). If the server's `rev` is different, the result is `conflict`.
+
+### Conflicts
+
+The server never merges payloads, because it may not be able to read them. On `conflict` the
+client merges its change with the server's version and pushes again with the new `base_rev`.
+Each collection documents its merge rule, implemented once in the shared client:
+
+- Fields that change independently (a task's title, due date, done): per-field
+  last-writer-wins, using a hybrid logical clock that the client stores per field inside the
+  payload.
+- Text (a note's body): a three-way merge against the common base the client kept; if it
+  cannot merge cleanly, both versions are kept (the note gets a conflict copy) and nothing is
+  lost.
+- A client that wants plain last-writer-wins for a collection sends `base_rev: "*"`: the change
+  wins over whatever is there.
+
+Revisions and the space's order replace vector clocks: the server is the single place where
+changes are ordered, so one number per entity says enough, and devices never need to know of
+each other.
+
+### Deleting
+
+- Deleting makes a **tombstone**: `deleted: true`, the payload removed, a new `rev`. It travels
+  through pull like any change, so every device removes the item.
+- A user-visible trash (notes, files) is not a tombstone: it is a field in the payload
+  (`trashed_at`), so a trashed item can come back on every device. Emptying the trash deletes.
+- Tombstones are purged after 180 days (configurable). The space remembers the highest `seq`
+  purged; a token below it gets `reset: true`.
+- Erasure of an account (GDPR, `DELETE /api/v1/account`) removes its entities and blobs at once,
+  without tombstones; its devices are signed out.
+
+### Notifications
+
+- `GET /api/v1/events` is a Server-Sent Events stream for an open app: `changed` events name a
+  space and its new `seq`, nothing else. The client pulls. A comment line every 25 seconds keeps
+  proxies from closing it.
+- An app in the background on Android gets the same content-free message through UnifiedPush
+  (B10): the device registers its endpoint with the server, and the server posts to it when a
+  space the device reads changes and the device has no open stream. On Linux the stream itself
+  is enough.
+- Messages never carry content, so neither the push distributor nor a log ever sees it.
+
+### End-to-end encryption (prepared, phase 2)
+
+The protocol already carries everything it needs: `payload_format`, `key_id`, opaque
+payloads, no server-side merging, no feature of sync, sharing, export or erasure that reads
+content. Phase 2 (B12) adds a key per space, wrapped for each member's devices, and moves
+content work to the clients: thumbnails, EXIF and search are done on the device and stored as
+encrypted entities. The server then sees who syncs which space when, and how large things are;
+that is stated in the privacy page.
+
+## Blobs, files and photos (phase 2)
+
+- Bytes live in the `BlobStore`, addressed by SHA-256 within a space. Deduplication stays
+  within a space, because deduplicating across accounts would tell one user whether another
+  has a file. Encrypted blobs use a keyed hash (HMAC with the space's key) for the same
+  purpose.
+- Uploads are resumable in the style of tus 1.0 (create, `PATCH` at an offset, `HEAD` for the
+  offset, checksum at the end); downloads support ranges.
+- Files and photos are collections whose payloads reference blobs. Thumbnails are blobs too:
+  made by the phone (which can decode what its camera writes) and uploaded, or made by the
+  server for plaintext uploads from elsewhere.
+- Deleting the last entity that references a blob deletes the blob after a grace period.
+
+## Contacts and calendar (phase 3)
+
+Contacts and calendar speak CardDAV and CalDAV (RFC 6352, RFC 4791), so DAVx⁵, Thunderbird,
+GNOME and the kpui apps all work, and kpui's apps also work with Nextcloud or an EU provider.
+Whether this server implements DAV itself on top of its store or ships a DAV server beside it
+with shared sign-in is decided when the slice starts (D3 in the roadmap).
+
+## Operations
+
+- `/healthz` (the process lives) and `/readyz` (the database and the blob store answer), both
+  without authentication and without details.
+- Logs are JSON lines: time, level, request id, route template, status, duration, account id.
+  Never bodies, tokens, passwords or full IP addresses.
+- Backups: SQLite with its online backup (`VACUUM INTO`), PostgreSQL with `pg_dump`, then the
+  blobs (content-addressed, so a copy taken after the database dump is consistent with it).
+  A restore changes the server's `epoch`, so that every client resyncs. Encrypted off-site
+  copies with restic are described in the deployment guide.
+- TLS ends at a reverse proxy (Caddy in the Compose file).

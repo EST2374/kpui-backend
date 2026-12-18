@@ -1,0 +1,38 @@
+name: Bug report
+description: The server answers wrongly, loses or duplicates data in sync, or fails to start.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and what you expected instead. Leave out personal data, tokens and passwords.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: The requests (curl or the app's steps) and the server's log lines around them.
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Setup
+      options:
+        - Docker Compose with SQLite
+        - Docker Compose with PostgreSQL
+        - The JAR directly
+        - Tests
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Server version or commit
+  - type: input
+    id: kpui
+    attributes:
+      label: kpui issue
+      description: If an app showed the problem, its issue in EST2374/kpui.

@@ -1,0 +1,21 @@
+repo	key	title	labels	milestone	depends	mirrors
+EST2374/kpui-backend	B0	B0: Scaffold, CI and a local server	enhancement,area:ops,track:ops,priority:P0	Phase 1: MVP	—
+EST2374/kpui-backend	B1	B1: Accounts, devices and sessions	enhancement,area:security,track:auth,priority:P0	Phase 1: MVP	B0
+EST2374/kpui-backend	B2	B2: The sync engine	enhancement,area:db,track:sync,priority:P0	Phase 1: MVP	B1
+EST2374/kpui-backend	B3	B3: Notes and tasks as collections	enhancement,area:api,track:notes,priority:P0	Phase 1: MVP	B2
+EST2374/kpui	B4	Backend B4: notes and tasks sync with kpui-backend	enhancement,track:apps	 	kpui-backend B3, W3
+EST2374/kpui-backend	B5	B5: Operations and privacy baseline	enhancement,area:ops,track:privacy,priority:P0	Phase 1: MVP	B2	219,269
+EST2374/kpui-backend	B6	B6: Blob storage and resumable uploads	enhancement,area:storage,track:files,priority:P1	Phase 2: files, photos, push	B2
+EST2374/kpui-backend	B7	B7: Shared spaces for a family	enhancement,track:sync,priority:P1	Phase 2: files, photos, push	B2
+EST2374/kpui-backend	B8	B8: Files (Drive)	enhancement,track:files,priority:P1	Phase 2: files, photos, push	B6
+EST2374/kpui-backend	B9	B9: Photos: backup, albums, thumbnails, EXIF	enhancement,track:photos,priority:P1	Phase 2: files, photos, push	B6
+EST2374/kpui-backend	B10	B10: Push without Google (UnifiedPush)	enhancement,track:push,priority:P1	Phase 2: files, photos, push	B2	217
+EST2374/kpui-backend	B11	B11: Passkeys, adding a device by QR code, API tokens	enhancement,area:security,track:auth,priority:P2	Phase 2: files, photos, push	B1
+EST2374/kpui-backend	B12	B12: End-to-end encryption	enhancement,area:security,track:privacy,priority:P2	Phase 2: files, photos, push	B7, B6
+EST2374/kpui-backend	B13	B13: Contacts over CardDAV	enhancement,track:pim,priority:P2	Phase 3: contacts, calendar, chat, hosting	B1, D3	233
+EST2374/kpui-backend	B14	B14: Calendar over CalDAV	enhancement,track:pim,priority:P2	Phase 3: contacts, calendar, chat, hosting	B13	233
+EST2374/kpui-backend	B15	B15: Chat	enhancement,track:messenger,priority:P2	Phase 3: contacts, calendar, chat, hosting	D1	220
+EST2374/kpui-backend	B16	B16: A hosted server in the EU	enhancement,area:ops,track:ops,priority:P2	Phase 3: contacts, calendar, chat, hosting	B5, B10, B12
+EST2374/kpui-backend	D1	D1: Chat - Matrix or a module of our own	question,track:messenger	Phase 3: contacts, calendar, chat, hosting	—	210
+EST2374/kpui-backend	D2	D2: Search on the server or only on the devices	question,track:privacy	Phase 2: files, photos, push	—
+EST2374/kpui-backend	D3	D3: CardDAV and CalDAV - our own or beside us	question,track:pim	Phase 3: contacts, calendar, chat, hosting	—

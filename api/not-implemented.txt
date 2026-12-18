@@ -3,17 +3,6 @@
 # this list, and when one listed here is served: an item that implements an operation removes
 # its line in the same pull request. The list is empty when the contract is fully implemented.
 
-# B1: accounts, devices and sessions
-login
-register
-refreshSession
-logout
-getAccount
-listDevices
-getCurrentDevice
-renameDevice
-revokeDevice
-
 # B2: the sync engine
 listSpaces
 pullChanges

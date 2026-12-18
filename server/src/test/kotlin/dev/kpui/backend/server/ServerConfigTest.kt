@@ -24,6 +24,12 @@ class ServerConfigTest {
     }
 
     @Test
+    fun forwardedHeadersAreTrustedOnlyWhenConfigured() {
+        assertEquals(false, ServerConfig.load(CommandLine(), environment = emptyMap()).trustForwardedHeaders)
+        assertEquals(true, ServerConfig.load(CommandLine(), environment = mapOf("KPUI_HTTP_TRUST_FORWARDED_HEADERS" to "true")).trustForwardedHeaders)
+    }
+
+    @Test
     fun developmentListensOnLocalhostOnly() {
         assertEquals("127.0.0.1", ServerConfig.load(CommandLine(dev = true), environment = emptyMap()).host)
     }
@@ -56,5 +62,7 @@ class ServerConfigTest {
         assertEquals(File("/etc/kpui.conf"), parsed.configFile)
         assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("--verbose")) }
         assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("--config")) }
+        assertEquals(listOf("invite", "--admin"), CommandLine.parse(arrayOf("--dev", "admin", "invite", "--admin")).admin)
+        assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("admin")) }
     }
 }

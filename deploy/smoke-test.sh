@@ -17,6 +17,20 @@ ready() {
   return 1
 }
 
+# Registers the first account with the setup token from the log, then reads it with the access
+# token: Argon2id, the database and the token lookup in the real image.
+first_account() {
+  local setup body access
+  setup="$(docker compose "$@" logs --no-log-prefix server | grep -oE '^  [A-Za-z0-9_-]{43}$' | tail -1 | tr -d ' ')"
+  [[ -n "$setup" ]] || { echo "no setup token in the log" >&2; return 1; }
+  body="$(curl -sf -H 'Content-Type: application/json' localhost:8080/api/v1/auth/register \
+    -d '{"invite_token":"'"$setup"'","username":"admin","display_name":"Admin","password":"smoke-test-password","device":{"name":"Smoke test","platform":"linux"}}')" \
+    || { echo "registering with the setup token failed" >&2; return 1; }
+  access="$(sed -E 's/.*"access_token":"([^"]+)".*/\1/' <<<"$body")"
+  curl -sf -o /dev/null -H "Authorization: Bearer $access" localhost:8080/api/v1/account \
+    || { echo "the new account cannot be read" >&2; return 1; }
+}
+
 run() {
   local name="$1"; shift
   echo "== $name"
@@ -25,6 +39,7 @@ run() {
   ready 200
   docker compose "$@" restart server
   ready 200
+  first_account "$@"
   if docker compose "$@" config --services | grep -qx postgres; then
     docker compose "$@" stop postgres
     ready 503

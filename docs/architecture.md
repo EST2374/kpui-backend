@@ -25,7 +25,7 @@ every module builds on (authentication and sync). Details belong in the code's K
 | --- | --- | --- |
 | Language | Kotlin on the JVM (21, LTS) | The clients are Kotlin Multiplatform: one language, one serialization library (kotlinx.serialization), the same agents and reviewers. The JVM has mature libraries for everything below (JDBC, Argon2, image decoding, EXIF). |
 | HTTP | Ktor 3 (server, Netty engine) | Kotlin-first and small, coroutines throughout, built-in SSE, WebSockets, rate limiting, bearer authentication. Spring Boot would cost a second of start-up and hundreds of MB more for features we do not use. |
-| Database | SQLite (default) and PostgreSQL, through JDBC with Exposed's SQL DSL, Flyway migrations, HikariCP | SQLite makes a family installation one file to back up. PostgreSQL scales writes and is what hosters offer. Exposed speaks both dialects; the DSL (not the DAO layer) keeps queries explicit. |
+| Database | SQLite (default) and PostgreSQL, through plain JDBC with a few helpers (`db/Sql.kt`), Flyway migrations, HikariCP | SQLite makes a family installation one file to back up. PostgreSQL scales writes and is what hosters offer. The queries are portable SQL written out, so no query library is needed to speak both dialects. |
 | Blobs | `BlobStore` interface: the file system, or S3 (MinIO, Hetzner Object Storage, Garage) | Metadata in the database, bytes outside it; backups of the two are separate and consistent by content hash. |
 | Passwords | Argon2id (Bouncy Castle) | Current recommendation (OWASP, RFC 9106). |
 | Images | ImageIO with TwelveMonkeys (JPEG, WebP), metadata-extractor (EXIF) | Pure JVM, no native libraries in the image. HEIC waits for a need. |
@@ -88,9 +88,14 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
   for a few seconds.
 - **Devices** are listed with their name, platform, when they were added and the day they were
   last seen; any device can revoke another (`DELETE /api/v1/devices/{id}`).
-- **Rate limits** (Ktor's `RateLimit`): sign-in and registration per client address and per
-  username with growing delays; every other route per session. Addresses are kept in memory
-  for the window only, never stored or logged.
+- **Rate limits** (`auth/RateLimits.kt`): sign-in per username and per client address,
+  registration and refresh per client address, each with growing delays after a few free
+  failures; the sync routes per session. Addresses are kept in memory for the window only,
+  never stored or logged. Behind a reverse proxy, `kpui.http.trust-forwarded-headers` makes the
+  limits use the address the proxy appends to `X-Forwarded-For`.
+- **The first account** comes from a setup token that the server prints at every start while
+  no account exists (valid a day, replaced at the next start), or from
+  `kpui-backend admin create-user`.
 - **Later (B11):** passkeys (WebAuthn) as a second way to sign in, adding a device by scanning
   a QR code on a signed-in one, TOTP, and API tokens with scopes for scripts. Passwords stay,
   because phones without Google's services may have no passkey provider.

@@ -109,9 +109,12 @@ public class Database private constructor(
             if (Database::class.java.classLoader.getResource(dialectFolder) != null) add("classpath:$dialectFolder")
         }
         // Flyway gets connections of its own instead of the pools: it may hold two at a time,
-        // and SQLite's writer pool has one.
+        // and SQLite's writer pool has one. On SQLite they wait for locks like the pools' do:
+        // the pools open their connections in the background meanwhile, and switching one to
+        // WAL takes the write lock for a moment.
+        val url = if (dialect == Dialect.SQLITE) config.url + (if ('?' in config.url) "&" else "?") + "busy_timeout=5000" else config.url
         Flyway.configure()
-            .dataSource(config.url, config.user, config.password)
+            .dataSource(url, config.user, config.password)
             .locations(*locations.toTypedArray())
             .load()
             .migrate()

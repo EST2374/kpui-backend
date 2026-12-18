@@ -9,6 +9,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respondText
 import org.slf4j.LoggerFactory
@@ -29,7 +30,20 @@ public suspend fun ApplicationCall.respondProblem(problem: Problem) {
  */
 internal fun Application.installProblems() {
     install(StatusPages) {
-        exception<ProblemException> { call, e -> call.respondProblem(e.problem) }
+        exception<ProblemException> { call, e ->
+            e.headers.forEach { (name, value) -> call.response.headers.append(name, value) }
+            call.respondProblem(e.problem)
+        }
+        exception<PayloadTooLargeException> { call, _ ->
+            call.respondProblem(
+                Problem(
+                    title = "Request too large",
+                    status = 413,
+                    code = ProblemCodes.REQUEST_TOO_LARGE,
+                    detail = "The body of the request is larger than this route accepts.",
+                ),
+            )
+        }
         exception<BadRequestException> { call, _ ->
             // The exception's message can quote the request; it stays out of the answer.
             call.respondProblem(

@@ -1,6 +1,8 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.testing.TestClock
 import dev.kpui.backend.testing.TestDatabases
 import dev.kpui.backend.testing.validatingAgainstContract
 import io.ktor.client.HttpClient
@@ -12,6 +14,9 @@ import io.ktor.server.testing.testApplication
 /** What a test of the server gets: the database, a client checked against the contract, and a plain one. */
 class ServerTest(
     val db: Database,
+    val services: Services,
+    /** The server's clock; move it with `advance`. */
+    val clock: TestClock,
     /** Fails the test on any response the contract does not describe. */
     val client: HttpClient,
     /** For responses outside the contract on purpose (unknown routes). */
@@ -19,13 +24,18 @@ class ServerTest(
     val builder: ApplicationTestBuilder,
 )
 
-/** Runs [block] against the whole server on a fresh test database (SQLite or PostgreSQL by -Pdb). */
-fun serverTest(block: suspend ServerTest.() -> Unit) {
+/**
+ * Runs [block] against the whole server on a fresh test database (SQLite or PostgreSQL by -Pdb),
+ * with a clock that stands still and cheap password hashing.
+ */
+fun serverTest(trustForwardedHeaders: Boolean = false, block: suspend ServerTest.() -> Unit) {
     TestDatabases.open().use { db ->
+        val clock = TestClock()
+        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders)
         testApplication {
-            application { kpuiModule(Services(db)) }
+            application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()
-            ServerTest(db, client, createClient { }, this).block()
+            ServerTest(db, services, clock, client, createClient { }, this).block()
         }
     }
 }

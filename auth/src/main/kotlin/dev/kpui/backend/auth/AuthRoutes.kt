@@ -1,0 +1,202 @@
+package dev.kpui.backend.auth
+
+import dev.kpui.backend.core.FieldError
+import dev.kpui.backend.core.Problem
+import dev.kpui.backend.core.ProblemCodes
+import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.Validation
+import dev.kpui.backend.core.invalidRequest
+import dev.kpui.backend.core.validate
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.createRouteScopedPlugin
+import io.ktor.server.plugins.origin
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.util.AttributeKey
+import java.util.UUID
+
+private val PrincipalKey = AttributeKey<Principal>("kpui.principal")
+
+/** The principal of a request inside [authenticated]. */
+public val ApplicationCall.principal: Principal
+    get() = attributes.getOrNull(PrincipalKey) ?: error("principal read outside an authenticated route")
+
+private class AuthenticationConfig {
+    lateinit var auth: Auth
+    var limitPerSession: Boolean = false
+}
+
+private val Authentication = createRouteScopedPlugin("KpuiAuthentication", ::AuthenticationConfig) {
+    val auth = pluginConfig.auth
+    val limited = pluginConfig.limitPerSession
+    onCall { call ->
+        val header = call.request.headers[HttpHeaders.Authorization]
+        val token = header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+        if (token.isNullOrEmpty()) throw Auth.unauthorized(AuthCodes.INVALID_CREDENTIALS, "This route needs an access token.")
+        val principal = auth.authenticate(token)
+        if (limited) auth.limits.perSession.take(principal.sessionId.toString())?.let { throw rateLimited(it) }
+        call.attributes.put(PrincipalKey, principal)
+    }
+}
+
+/**
+ * Routes inside [build] need a valid access token (`Authorization: Bearer ...`); they read who
+ * called with [principal]. With [limitPerSession], each device session also gets
+ * [AuthLimits.perSession]; only routes whose contract documents a 429 may set it.
+ */
+public fun Route.authenticated(auth: Auth, limitPerSession: Boolean = false, build: Route.() -> Unit): Route {
+    // A child route of its own, so that the plugin applies to [build]'s routes only.
+    val child = createChild(object : io.ktor.server.routing.RouteSelector() {
+        override suspend fun evaluate(context: io.ktor.server.routing.RoutingResolveContext, segmentIndex: Int) =
+            io.ktor.server.routing.RouteSelectorEvaluation.Transparent
+
+        override fun toString(): String = "(authenticated)"
+    })
+    child.install(Authentication) {
+        this.auth = auth
+        this.limitPerSession = limitPerSession
+    }
+    child.build()
+    return child
+}
+
+/** A 429 problem with its `Retry-After` header. */
+public fun rateLimited(retryAfterSeconds: Long): ProblemException = ProblemException(
+    Problem(title = "Too many requests", status = 429, code = ProblemCodes.RATE_LIMITED, detail = "Try again in $retryAfterSeconds seconds."),
+    headers = mapOf(HttpHeaders.RetryAfter to retryAfterSeconds.toString()),
+)
+
+/**
+ * The client's address, for rate limits only (never stored or logged). Behind a reverse proxy
+ * every request comes from the proxy, so with [trustForwarded] the address the proxy appended
+ * to `X-Forwarded-For` is used: the last one, the only one a client cannot forge.
+ */
+public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String {
+    if (trustForwarded) {
+        request.headers[HttpHeaders.XForwardedFor]?.split(',')?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return request.origin.remoteAddress
+}
+
+/**
+ * The routes of the contract's `auth`, `account` and `devices` tags. [trustForwarded] says
+ * whether a reverse proxy in front sets `X-Forwarded-For` (see [clientAddress]).
+ */
+public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
+    val auth = this
+    routing.route("/api/v1") {
+        post("/auth/login") {
+            val request = call.receive<LoginRequest>()
+            validate {
+                length("username", request.username, 1, 64)
+                length("password", request.password, 1, 1024)
+                device(request.device)
+            }
+            val username = "user:" + request.username.lowercase()
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            (limits.loginPerUsername.retryAfter(username) ?: limits.loginPerAddress.retryAfter(address))?.let { throw rateLimited(it) }
+            val session = try {
+                auth.login(request.username, request.password, request.device)
+            } catch (e: ProblemException) {
+                limits.loginPerUsername.failed(username)
+                limits.loginPerAddress.failed(address)
+                throw e
+            }
+            limits.loginPerUsername.succeeded(username)
+            call.respond(session)
+        }
+        post("/auth/register") {
+            val request = call.receive<RegisterRequest>()
+            validate {
+                length("invite_token", request.inviteToken, 1, 256)
+                check("username", Auth.USERNAME.matches(request.username)) {
+                    "must have 2 to 32 characters: a-z, 0-9, '.', '_' and '-', starting with a letter or digit"
+                }
+                length("display_name", request.displayName, 1, 64)
+                length("password", request.password, Auth.MIN_PASSWORD, 1024)
+                device(request.device)
+            }
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            limits.registerPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
+            val session = try {
+                auth.register(request)
+            } catch (e: ProblemException) {
+                limits.registerPerAddress.failed(address)
+                throw e
+            }
+            call.respond(HttpStatusCode.Created, session)
+        }
+        post("/auth/refresh") {
+            val request = call.receive<RefreshRequest>()
+            validate { length("refresh_token", request.refreshToken, 1, 256) }
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            limits.refreshPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
+            val session = try {
+                auth.refresh(request.refreshToken)
+            } catch (e: ProblemException) {
+                limits.refreshPerAddress.failed(address)
+                throw e
+            }
+            call.respond(session)
+        }
+
+        authenticated(auth) {
+            post("/auth/logout") {
+                auth.logout(call.principal)
+                call.respond(HttpStatusCode.NoContent)
+            }
+            get("/account") {
+                call.respond(auth.account(call.principal))
+            }
+            get("/devices") {
+                val limit = call.limitParameter()
+                val cursor = call.request.queryParameters["cursor"]
+                validate { check("cursor", cursor == null || cursor.length <= 1024) { "is too long" } }
+                call.respond(auth.devices(call.principal, cursor, limit))
+            }
+            get("/devices/current") {
+                call.respond(auth.device(call.principal, call.principal.sessionId))
+            }
+            patch("/devices/{device_id}") {
+                val id = call.deviceId()
+                val update = call.receive<DeviceUpdate>()
+                validate { length("name", update.name, 1, 64) }
+                call.respond(auth.renameDevice(call.principal, id, update.name))
+            }
+            delete("/devices/{device_id}") {
+                auth.revokeDevice(call.principal, call.deviceId())
+                call.respond(HttpStatusCode.NoContent)
+            }
+        }
+    }
+}
+
+private fun Validation.device(device: DeviceInfo) {
+    length("device.name", device.name, 1, 64)
+    check("device.platform", device.platform in PLATFORMS) { "must be one of ${PLATFORMS.joinToString()}" }
+}
+
+/** The device of the path; an id that is not a UUID names no device, so it is a 404. */
+private fun ApplicationCall.deviceId(): UUID = parameters["device_id"]?.let {
+    try {
+        UUID.fromString(it)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+} ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No such device."))
+
+/** The `limit` query parameter of a list (the contract's `Limit`): 1 to 500, 100 if absent. */
+public fun ApplicationCall.limitParameter(default: Int = 100, max: Int = 500): Int {
+    val text = request.queryParameters["limit"] ?: return default
+    val value = text.toIntOrNull()
+    if (value == null || value !in 1..max) throw invalidRequest(listOf(FieldError("limit", "must be a number from 1 to $max")))
+    return value
+}

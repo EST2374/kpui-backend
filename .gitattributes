@@ -1,0 +1,11 @@
+# Every text file has LF line endings in the working tree on every OS, as the scripts need.
+# Git for Windows checks out with CRLF by default (core.autocrlf=true), which would change what
+# tests read from source files and what the shell scripts run.
+* text=auto eol=lf
+
+# cmd.exe needs CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.jpg binary
+*.jar binary

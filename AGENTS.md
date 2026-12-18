@@ -109,5 +109,5 @@ and ticks the roadmap's checkbox when an item lands.
 - Kotlin on the JVM with Ktor; SQLite by default, PostgreSQL as the second dialect;
   end-to-end encryption prepared in the protocol, implemented in phase 2.
 - Contacts and calendar speak CardDAV and CalDAV, so any client and any other server work.
-- Open: whether chat is Matrix (kpui's MESSENGER-ROADMAP) or a module of our own (D1 in
-  `docs/ROADMAP.md`).
+- Chat is Matrix on a Tuwunel homeserver of our own without federation, signing in through
+  this server as its OpenID Connect provider (D1 in `docs/ROADMAP.md`). No chat code here.

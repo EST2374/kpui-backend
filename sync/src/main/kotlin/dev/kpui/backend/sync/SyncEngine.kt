@@ -1,0 +1,388 @@
+package dev.kpui.backend.sync
+
+import dev.kpui.backend.auth.Principal
+import dev.kpui.backend.core.FieldError
+import dev.kpui.backend.core.Problem
+import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.invalidRequest
+import dev.kpui.backend.db.Database
+import dev.kpui.backend.db.ServerState
+import dev.kpui.backend.db.queryList
+import dev.kpui.backend.db.queryOne
+import dev.kpui.backend.db.update
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.sql.Connection
+import java.sql.ResultSet
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * The sync engine (docs/architecture.md, "Sync"): spaces, the entities of every collection in
+ * them, push with optimistic concurrency and idempotent retries, pull by sync token, tombstones
+ * and their purge, and the change events that tell open apps to pull.
+ *
+ * The server never merges or reads payloads beyond the collection's schema check: conflicts go
+ * back to the client with the server's version, and encrypted payloads pass through untouched.
+ */
+public class SyncEngine(
+    private val db: Database,
+    private val collections: Collections,
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    private val changes = MutableSharedFlow<ChangeEvent>(extraBufferCapacity = 1024)
+
+    /** Every committed change, as a space and its new sequence; the events stream reads it. */
+    public val changeEvents: SharedFlow<ChangeEvent> = changes.asSharedFlow()
+
+    // ---- spaces ----
+
+    /** A page of the spaces [principal]'s account can read, by id, after [cursor]. */
+    public suspend fun spaces(principal: Principal, cursor: String?, limit: Int): SpacePage {
+        val after = cursor?.let(::decodeCursor) ?: ""
+        val rows = db.read { connection ->
+            connection.queryList(
+                """SELECT s.id, s.kind, s.name, m.role FROM spaces s JOIN space_members m ON m.space_id = s.id
+                   WHERE m.account_id = ? AND s.id > ? ORDER BY s.id LIMIT ?""",
+                principal.accountId.toString(), after, limit + 1,
+            ) { SpaceView(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+        }
+        val page = rows.take(limit)
+        return SpacePage(page, if (rows.size > limit) encodeCursor(page.last().id) else null)
+    }
+
+    /** The ids of the spaces [accountId] can read. */
+    public suspend fun readableSpaces(accountId: UUID): Set<String> = db.read { readable(it, accountId).keys }
+
+    // ---- pull ----
+
+    /**
+     * The changes since [token] in the spaces the account can read, at most [limit], restricted
+     * to [only] (null: every collection the server knows). See `pullChanges` in the contract.
+     */
+    public suspend fun pull(principal: Principal, token: String?, only: List<String>?, limit: Int): ChangeBatch {
+        val wanted = only?.distinct()?.sorted()
+        wanted?.firstOrNull { collections[it] == null }?.let { unknown ->
+            throw ProblemException(
+                Problem(
+                    title = "Unknown collection",
+                    status = 400,
+                    code = SyncCodes.UNKNOWN_COLLECTION,
+                    detail = "The server does not know the collection $unknown.",
+                    errors = listOf(FieldError("collections", "the server does not know $unknown")),
+                ),
+            )
+        }
+        val epoch = ServerState.currentEpoch(db) ?: ServerState.epoch(db)
+        val previous = token?.let(SyncToken::decode)
+
+        return db.read { connection ->
+            val spaces = readable(connection, principal.accountId)
+            // A token the server cannot serve starts a full snapshot: a restore (another epoch),
+            // other collections than before, a garbled token, or purged tombstones it would miss.
+            val reset = token != null && (
+                previous == null || previous.epoch != epoch || previous.collections != wanted ||
+                    previous.positions.any { (space, seq) ->
+                        val state = spaces[space] ?: return@any false
+                        seq < state.purgedSeq && state.purgedSeq > (previous.purged[space] ?: 0)
+                    }
+                )
+            val start = if (previous == null || reset) emptyMap() else previous.positions
+            val positions = LinkedHashMap<String, Long>()
+            val out = ArrayList<Entity>()
+            var hasMore = false
+            for ((spaceId, space) in spaces.toSortedMap()) {
+                val since = start[spaceId] ?: 0
+                if (hasMore) {
+                    positions[spaceId] = since
+                    continue
+                }
+                val remaining = limit - out.size
+                val batch = changesOf(connection, spaceId, since, space.seq, wanted, remaining + 1)
+                if (batch.size > remaining) {
+                    val taken = batch.subList(0, remaining)
+                    out += taken
+                    positions[spaceId] = taken.lastOrNull()?.rev ?: since
+                    hasMore = true
+                } else {
+                    out += batch
+                    // Everything up to the sequence read above is now with the client; a change
+                    // committed after that read has a higher rev and comes with the next pull.
+                    positions[spaceId] = space.seq
+                }
+            }
+            val purged = spaces.mapValues { it.value.purgedSeq }.filterValues { it > 0 }
+            ChangeBatch(out, SyncToken(epoch = epoch, collections = wanted, positions = positions, purged = purged).encode(), hasMore, reset)
+        }
+    }
+
+    private fun changesOf(connection: Connection, spaceId: String, since: Long, upTo: Long, wanted: List<String>?, max: Int): List<Entity> {
+        if (since >= upTo || max <= 0) return emptyList()
+        val params = mutableListOf<Any?>(spaceId, since, upTo)
+        val sql = StringBuilder("SELECT * FROM entities WHERE space_id = ? AND rev > ? AND rev <= ?")
+        if (wanted != null) {
+            sql.append(" AND collection IN (").append(wanted.joinToString { "?" }).append(')')
+            params.addAll(wanted)
+        }
+        // A first sync (or a snapshot) needs no tombstones: the client has nothing to delete.
+        if (since == 0L) sql.append(" AND deleted = ?").also { params.add(false) }
+        sql.append(" ORDER BY rev LIMIT ?")
+        params.add(max)
+        return connection.queryList(sql.toString(), *params.toTypedArray()) { entityRow(it) }
+    }
+
+    // ---- push ----
+
+    /**
+     * Applies [mutations] of [principal]'s device in order, each in a transaction of its own.
+     * Malformed mutations fail the whole request (400) before anything is applied; mutations that
+     * cannot be applied (no access, an invalid payload) are `rejected` one by one.
+     */
+    public suspend fun push(principal: Principal, mutations: List<Mutation>): PushResponse {
+        checkShape(mutations)
+        return PushResponse(mutations.map { pushOne(principal, it) })
+    }
+
+    private suspend fun pushOne(principal: Principal, mutation: Mutation): MutationResult {
+        val session = principal.sessionId.toString()
+        // Checked outside the transaction: schema checks of large payloads must not hold the
+        // (SQLite) writer.
+        val payloadText = mutation.payload?.toString()
+        val rejection = payloadProblem(mutation, payloadText)
+        var event: ChangeEvent? = null
+        val result = db.write { connection ->
+            remembered(connection, session, mutation.mutationId)?.let { return@write it }
+            val access = connection.queryOne(
+                "SELECT role FROM space_members WHERE space_id = ? AND account_id = ?",
+                mutation.spaceId, principal.accountId.toString(),
+            ) { it.getString(1) }
+            val outcome = when {
+                access == null || access !in WRITERS -> rejected(mutation, SyncCodes.NO_ACCESS, 403, "The account cannot write to this space.")
+                rejection != null -> rejection
+                else -> {
+                    val (applied, seq) = apply(connection, principal, mutation, payloadText)
+                    if (seq != null) event = ChangeEvent(mutation.spaceId, seq)
+                    applied
+                }
+            }
+            // Conflicts are not remembered: a retry should see the server's version as it is then.
+            if (outcome.status != MutationResult.CONFLICT) {
+                connection.update(
+                    "INSERT INTO mutation_results (session_id, mutation_id, result, created_at) VALUES (?, ?, ?, ?)",
+                    session, mutation.mutationId, storage.encodeToString(MutationResult.serializer(), outcome), clock.millis(),
+                )
+            }
+            outcome
+        }
+        event?.let { changes.tryEmit(it) }
+        return result
+    }
+
+    /** Applies a mutation that passed every check but the revision; returns the result and the new seq. */
+    private fun apply(connection: Connection, principal: Principal, mutation: Mutation, payloadText: String?): Pair<MutationResult, Long?> {
+        val current = connection.queryOne("SELECT * FROM entities WHERE space_id = ? AND id = ?", mutation.spaceId, mutation.id) { entityRow(it) }
+        if (current != null && current.collection != mutation.collection) {
+            return rejected(mutation, SyncCodes.PAYLOAD_INVALID, 422, "The id belongs to an entity of the collection ${current.collection}.") to null
+        }
+        val delete = mutation.op == OP_DELETE
+        // Deleting what is deleted already changes nothing, whatever the base.
+        if (delete && current != null && current.deleted) return applied(mutation, current.rev) to null
+
+        val base = mutation.baseRev
+        val force = base is JsonPrimitive && base.isString
+        val baseRev = (base as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val conflict = when {
+            force -> false
+            baseRev == null -> current != null
+            // The base is gone (a purged tombstone, an erased space): nothing on the server to
+            // lose, so the change applies.
+            else -> current != null && current.rev != baseRev
+        }
+        if (conflict) return MutationResult(mutation.mutationId, MutationResult.CONFLICT, current = current) to null
+
+        connection.update("UPDATE spaces SET seq = seq + 1 WHERE id = ?", mutation.spaceId)
+        val seq = connection.queryOne("SELECT seq FROM spaces WHERE id = ?", mutation.spaceId) { it.getLong(1) } ?: error("a space without a row")
+        val format = if (delete) null else mutation.payloadFormat ?: PayloadFormats.JSON
+        val keyId = if (delete) null else mutation.keyId
+        val payload = if (delete) null else payloadText
+        val now = clock.millis()
+        val device = principal.sessionId.toString()
+        if (current == null) {
+            connection.update(
+                """INSERT INTO entities (space_id, id, collection, rev, deleted, payload_format, key_id, payload, updated_at, updated_by_device)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                mutation.spaceId, mutation.id, mutation.collection, seq, delete, format, keyId, payload, now, device,
+            )
+        } else {
+            connection.update(
+                """UPDATE entities SET rev = ?, deleted = ?, payload_format = ?, key_id = ?, payload = ?, updated_at = ?, updated_by_device = ?
+                   WHERE space_id = ? AND id = ?""",
+                seq, delete, format, keyId, payload, now, device, mutation.spaceId, mutation.id,
+            )
+        }
+        return applied(mutation, seq) to seq
+    }
+
+    /** Why the payload of [mutation] cannot be stored, or null if it can. */
+    private fun payloadProblem(mutation: Mutation, payloadText: String?): MutationResult? {
+        val collection = collections[mutation.collection]
+            ?: return rejected(mutation, SyncCodes.UNKNOWN_COLLECTION, 422, "The server does not know the collection ${mutation.collection}.")
+        if (mutation.op == OP_DELETE) return null
+        val size = payloadText?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        if (size > collection.maxPayloadBytes) {
+            return rejected(mutation, SyncCodes.PAYLOAD_TOO_LARGE, 413, "The payload has $size bytes; ${collection.name} takes at most ${collection.maxPayloadBytes}.")
+        }
+        val payload = mutation.payload
+        return when (mutation.payloadFormat ?: PayloadFormats.JSON) {
+            PayloadFormats.JSON -> {
+                if (payload !is JsonObject) return invalidPayload(mutation, listOf(FieldError("payload", "must be an object for payload_format json")))
+                val errors = collection.validate(payload)
+                if (errors.isEmpty()) null else invalidPayload(mutation, errors)
+            }
+            PayloadFormats.E2EE_V1 -> when {
+                payload !is JsonPrimitive || !payload.isString || !BASE64URL.matches(payload.content) ->
+                    invalidPayload(mutation, listOf(FieldError("payload", "must be a base64url string for payload_format e2ee-v1")))
+                mutation.keyId.isNullOrEmpty() -> invalidPayload(mutation, listOf(FieldError("key_id", "is required for payload_format e2ee-v1")))
+                else -> null
+            }
+            else -> invalidPayload(mutation, listOf(FieldError("payload_format", "must be json or e2ee-v1")))
+        }
+    }
+
+    /** The checks that need no database; a failure is the client's bug and fails the request. */
+    private fun checkShape(mutations: List<Mutation>) {
+        val errors = mutableListOf<FieldError>()
+        if (mutations.isEmpty() || mutations.size > MAX_MUTATIONS) errors += FieldError("mutations", "must have 1 to $MAX_MUTATIONS items")
+        mutations.forEachIndexed { index, m ->
+            val at = "mutations[$index]"
+            if (!isUuid(m.mutationId)) errors += FieldError("$at.mutation_id", "must be a UUID")
+            if (!isUuid(m.spaceId)) errors += FieldError("$at.space_id", "must be a UUID")
+            if (!isUuid(m.id)) errors += FieldError("$at.id", "must be a UUID")
+            if (!COLLECTION.matches(m.collection)) errors += FieldError("$at.collection", "is not a collection name")
+            if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
+            if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
+            if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
+            val base = m.baseRev
+            val baseOk = base == null || base is JsonNull ||
+                (base is JsonPrimitive && base.isString && base.content == "*") ||
+                (base is JsonPrimitive && !base.isString && (base.longOrNull ?: 0) >= 1)
+            if (!baseOk) errors += FieldError("$at.base_rev", "must be a revision, null or \"*\"")
+        }
+        if (mutations.map { it.mutationId }.toSet().size != mutations.size) errors += FieldError("mutations", "mutation_id must be unique within a push")
+        if (errors.isNotEmpty()) throw invalidRequest(errors)
+    }
+
+    private fun remembered(connection: Connection, session: String, mutationId: String): MutationResult? =
+        connection.queryOne("SELECT result FROM mutation_results WHERE session_id = ? AND mutation_id = ?", session, mutationId) {
+            storage.decodeFromString(MutationResult.serializer(), it.getString(1))
+        }
+
+    // ---- retention ----
+
+    /**
+     * Purges tombstones last changed before [olderThan] (180 days by the retention rules) and
+     * raises each space's `purged_seq`, so that tokens older than the purge get a reset. Returns
+     * how many were purged. B5's retention job calls it daily.
+     */
+    public suspend fun purgeTombstones(olderThan: Instant): Int = db.write { connection ->
+        val cutoff = olderThan.toEpochMilli()
+        val bySpace = connection.queryList(
+            "SELECT space_id, MAX(rev) FROM entities WHERE deleted = ? AND updated_at < ? GROUP BY space_id",
+            true, cutoff,
+        ) { it.getString(1) to it.getLong(2) }
+        for ((space, maxRev) in bySpace) {
+            connection.update("UPDATE spaces SET purged_seq = ? WHERE id = ? AND purged_seq < ?", maxRev, space, maxRev)
+        }
+        connection.update("DELETE FROM entities WHERE deleted = ? AND updated_at < ?", true, cutoff)
+    }
+
+    /** Forgets mutation results older than [olderThan] (30 days by the retention rules). */
+    public suspend fun forgetMutationResults(olderThan: Instant): Int = db.write {
+        it.update("DELETE FROM mutation_results WHERE created_at < ?", olderThan.toEpochMilli())
+    }
+
+    // ---- helpers ----
+
+    private class SpaceState(val seq: Long, val purgedSeq: Long)
+
+    private fun readable(connection: Connection, accountId: UUID): Map<String, SpaceState> =
+        connection.queryList(
+            "SELECT s.id, s.seq, s.purged_seq FROM spaces s JOIN space_members m ON m.space_id = s.id WHERE m.account_id = ?",
+            accountId.toString(),
+        ) { it.getString(1) to SpaceState(it.getLong(2), it.getLong(3)) }.toMap()
+
+    private fun entityRow(row: ResultSet): Entity {
+        val format = row.getString("payload_format")
+        val text = row.getString("payload")
+        return Entity(
+            spaceId = row.getString("space_id"),
+            collection = row.getString("collection"),
+            id = row.getString("id"),
+            rev = row.getLong("rev"),
+            deleted = row.getBoolean("deleted"),
+            payloadFormat = format,
+            keyId = row.getString("key_id"),
+            payload = text?.let { Json.parseToJsonElement(it) },
+            updatedAt = Instant.ofEpochMilli(row.getLong("updated_at")).toString(),
+            updatedByDevice = row.getString("updated_by_device"),
+        )
+    }
+
+    private fun applied(mutation: Mutation, rev: Long) = MutationResult(mutation.mutationId, MutationResult.APPLIED, rev = rev)
+
+    private fun invalidPayload(mutation: Mutation, errors: List<FieldError>) = MutationResult(
+        mutation.mutationId,
+        MutationResult.REJECTED,
+        problem = Problem(title = "Invalid payload", status = 422, code = SyncCodes.PAYLOAD_INVALID, detail = "The payload does not fit the collection's schema.", errors = errors),
+    )
+
+    private fun rejected(mutation: Mutation, code: String, status: Int, detail: String) = MutationResult(
+        mutation.mutationId,
+        MutationResult.REJECTED,
+        problem = Problem(title = "Mutation rejected", status = status, code = code, detail = detail),
+    )
+
+    public companion object {
+        /** The most mutations one push may carry (`PushRequest.mutations`). */
+        public const val MAX_MUTATIONS: Int = 500
+
+        /** How long tombstones are kept by default (docs/PRIVACY.md, "Retention"). */
+        public val TOMBSTONE_RETENTION: Duration = Duration.ofDays(180)
+
+        /** How long mutation results are remembered by default. */
+        public val MUTATION_RESULT_RETENTION: Duration = Duration.ofDays(30)
+
+        private const val OP_PUT = "put"
+        private const val OP_DELETE = "delete"
+        private val WRITERS = setOf("owner", "editor")
+        private val COLLECTION = Regex("^[a-z][a-z0-9_]{0,47}$")
+        private val BASE64URL = Regex("^[A-Za-z0-9_-]*={0,2}$")
+
+        /** JSON as the contract writes it, for what the engine stores and streams itself. */
+        @OptIn(ExperimentalSerializationApi::class)
+        internal val storage = Json {
+            namingStrategy = JsonNamingStrategy.SnakeCase
+            explicitNulls = false
+            ignoreUnknownKeys = true
+        }
+
+        private fun isUuid(text: String) = text.length == 36 && runCatching { UUID.fromString(text) }.isSuccess
+
+        private fun encodeCursor(lastId: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(lastId.toByteArray())
+
+        private fun decodeCursor(cursor: String): String = runCatching {
+            String(Base64.getUrlDecoder().decode(cursor)).also { UUID.fromString(it) }
+        }.getOrElse { throw invalidRequest(listOf(FieldError("cursor", "is not a cursor of this list"))) }
+    }
+}

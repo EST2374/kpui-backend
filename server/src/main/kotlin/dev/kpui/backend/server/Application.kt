@@ -3,7 +3,14 @@ package dev.kpui.backend.server
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.auth.install
+import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.sync.Collections
+import dev.kpui.backend.sync.PUSH_BODY_LIMIT
+import dev.kpui.backend.sync.SyncEngine
+import io.ktor.server.request.path
+import io.ktor.server.sse.SSE
+import kotlin.time.Duration.Companion.seconds
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -27,9 +34,16 @@ public class Services(
     passwords: Passwords = Passwords(),
     /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
     public val trustForwardedHeaders: Boolean = false,
+    /** The collections of the feature modules. */
+    public val collections: Collections = Collections(),
+    /** How often the events stream sends a keep-alive comment. */
+    public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
 ) {
     /** Accounts, device sessions and invites. */
     public val auth: Auth = Auth(db, clock, passwords)
+
+    /** The sync engine over [collections]. */
+    public val sync: SyncEngine = SyncEngine(db, collections, clock)
 }
 
 /**
@@ -66,10 +80,14 @@ public fun Application.kpuiModule(services: Services) {
     }
     install(RequestLogging)
     installProblems()
-    install(RequestBodyLimit) { bodyLimit { DEFAULT_BODY_LIMIT } }
+    install(RequestBodyLimit) {
+        bodyLimit { call -> if (call.request.path() == "/api/v1/sync/push") PUSH_BODY_LIMIT else DEFAULT_BODY_LIMIT }
+    }
+    install(SSE)
 
     routing {
         healthRoutes(services.db)
         services.auth.install(this, services.trustForwardedHeaders)
+        services.sync.install(this, services.auth, services.eventsHeartbeat)
     }
 }

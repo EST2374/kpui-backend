@@ -1,0 +1,87 @@
+package dev.kpui.backend.sync
+
+import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.authenticated
+import dev.kpui.backend.auth.limitParameter
+import dev.kpui.backend.auth.principal
+import dev.kpui.backend.core.validate
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.sse.sse
+import io.ktor.sse.ServerSentEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformWhile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** The largest body of `POST /api/v1/sync/push`; larger pushes are split by the client. */
+public const val PUSH_BODY_LIMIT: Long = 16L * 1024 * 1024
+
+/**
+ * The routes of the contract's `spaces` and `sync` tags. The events stream sends a comment
+ * every [heartbeat], so that proxies keep it open, and ends when the device is signed out.
+ * The server must have Ktor's SSE plugin installed.
+ */
+public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 25.seconds) {
+    val engine = this
+    routing.route("/api/v1") {
+        authenticated(auth) {
+            get("/spaces") {
+                val cursor = call.request.queryParameters["cursor"]
+                validate { check("cursor", cursor == null || cursor.length <= 1024) { "is too long" } }
+                call.respond(engine.spaces(call.principal, cursor, call.limitParameter()))
+            }
+            sse("/events") {
+                val principal = call.principal
+                var spaces = engine.readableSpaces(principal.accountId)
+                val ticks = flow<ChangeEvent?> {
+                    while (true) {
+                        delay(heartbeat)
+                        emit(null)
+                    }
+                }
+                merge(engine.changeEvents, ticks)
+                    .transformWhile { event ->
+                        if (event == null) {
+                            val active = auth.isActive(principal)
+                            if (active) {
+                                // Memberships change (shared spaces, B7); the heartbeat catches up.
+                                spaces = engine.readableSpaces(principal.accountId)
+                                emit(ServerSentEvent(comments = "keep-alive"))
+                            }
+                            active
+                        } else {
+                            if (event.spaceId in spaces) {
+                                emit(ServerSentEvent(data = SyncEngine.storage.encodeToString(ChangeEvent.serializer(), event), event = "changed"))
+                            }
+                            true
+                        }
+                    }
+                    .collect { send(it) }
+            }
+        }
+        authenticated(auth, limitPerSession = true) {
+            get("/sync/changes") {
+                val parameters = call.request.queryParameters
+                val token = parameters["token"]
+                val only = parameters["collections"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+                validate {
+                    check("token", token == null || token.length <= 4096) { "is too long" }
+                    check("collections", only == null || only.size <= 50) { "must name at most 50 collections" }
+                }
+                val limit = call.limitParameter(default = 500, max = 1000)
+                call.respond(engine.pull(call.principal, token, only, limit))
+            }
+            post("/sync/push") {
+                val request = call.receive<PushRequest>()
+                call.respond(engine.push(call.principal, request.mutations))
+            }
+        }
+    }
+}

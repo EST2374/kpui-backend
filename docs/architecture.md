@@ -30,7 +30,7 @@ every module builds on (authentication and sync). Details belong in the code's K
 | Passwords | Argon2id (Bouncy Castle) | Current recommendation (OWASP, RFC 9106). |
 | Images | ImageIO with TwelveMonkeys (JPEG, WebP), metadata-extractor (EXIF) | Pure JVM, no native libraries in the image. HEIC waits for a need. |
 | Logs | SLF4J with Logback's JSON encoder | Structured logs without another dependency. |
-| Packaging | A fat JAR in a `jlink`ed runtime: a container image of about 80 MB, about 150 MB of memory at rest | Runs where Docker runs; the same JAR runs with a plain `java -jar`. GraalVM native image stays an option once the dependencies allow it. |
+| Packaging | The server's JARs (about 50 MB) on a `jlink`ed runtime (45 MB) over Debian slim: an image of about 290 MB on disk | Runs where Docker runs; the same distribution runs with any JDK 21 (`./gradlew :server:installDist`). A smaller base or GraalVM native image stay options once size matters. |
 | Tests | kotlin.test with JUnit 5, Ktor's `testApplication`, Testcontainers for PostgreSQL, an OpenAPI response validator | Every test runs on both databases; every response is checked against the contract. |
 
 Go or Rust would use less memory, but the clients, the people and the agents working on them
@@ -45,8 +45,9 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
              └──► sync, blobs, auth ──► db, core
 ```
 
-- `core`: ids, the clock, problem details, pagination, configuration (HOCON with environment
-  overrides, `KPUI_*`).
+- `core`: ids and problem details; pagination comes with the first list (B1). Configuration
+  (HOCON, a file, `KPUI_*` environment variables) lives in `server`, the only module that
+  reads it.
 - `db`: the data source per dialect, the migrations, transactions. SQLite runs in WAL mode with
   one writer connection and a pool of readers.
 - `auth`: accounts, device sessions, tokens, invites, rate limits.

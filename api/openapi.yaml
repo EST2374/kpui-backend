@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.1.0
+  version: 0.1.1
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,8 +15,9 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
 
-    Status 0.1.0: the MVP's routes (accounts, devices, sync, notes and tasks). Everything is a
-    design until the roadmap's items B1 to B5 implement it.
+    Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks).
+    `api/not-implemented.txt` lists the operations the server does not serve yet; the
+    roadmap's items B1 to B5 implement them.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -524,7 +525,8 @@ components:
           type: string
           description: |
             Stable and extensible; clients must handle unknown codes by `status`. Known codes:
-            `request.invalid`, `request.too_large`, `auth.invalid_credentials`,
+            `request.invalid`, `request.too_large`, `request.method_not_allowed`,
+            `internal`, `auth.invalid_credentials`,
             `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
             `auth.username_taken`, `auth.password_mismatch`, `rate_limited`, `not_found`,
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,

@@ -25,8 +25,6 @@ jobs:
       - name: Lint the API contract
         run: npx --yes @redocly/cli@2 lint api/openapi.yaml
 
-  # The Gradle build arrives with roadmap item B0. Until then this job only says so, so that
-  # branch protection can already require it by name.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -36,17 +34,21 @@ jobs:
         db: [sqlite, postgres]
     steps:
       - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
       - uses: actions/setup-java@v4
-        if: hashFiles('gradlew') != ''
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-        if: hashFiles('gradlew') != ''
       - name: Tests and checks on ${{ matrix.db }}
-        if: hashFiles('gradlew') != ''
-        # Testcontainers starts PostgreSQL with the runner's Docker.
+        # On postgres, Testcontainers starts PostgreSQL with the runner's Docker.
         run: ./gradlew verify -Pdb=${{ matrix.db }}
-      - name: No Gradle build yet
-        if: hashFiles('gradlew') == ''
-        run: echo "No Gradle build yet (roadmap B0); only the contract is checked."
+
+  # The image as it is deployed, started with Compose on both databases.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image and start it on SQLite and PostgreSQL
+        run: deploy/smoke-test.sh

@@ -8,44 +8,49 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** design phase. The contract (`api/openapi.yaml`), the architecture and the roadmap
-are written; code starts with B0 in `docs/ROADMAP.md`. Commands marked *(B0)* exist once that
-item has landed.
+**Status:** B0 has landed: the build, the server with `/healthz` and `/readyz`, the test
+fixtures and the image. The API's operations come with B1 onwards (`docs/ROADMAP.md`); the ones
+not served yet are listed in `api/not-implemented.txt`.
 
 ## Commands
 
 | Goal | Command |
 | --- | --- |
 | Lint the API contract | `npx --yes @redocly/cli@2 lint api/openapi.yaml` |
-| Everything CI runs *(B0)* | `./gradlew verify` |
-| Tests on SQLite *(B0)* | `./gradlew test` |
-| The same on PostgreSQL (starts one with Testcontainers, needs Docker) *(B0)* | `./gradlew test -Pdb=postgres` |
-| One test class *(B0)* | `./gradlew :sync:test --tests 'dev.kpui.backend.sync.PushTest'` |
-| Run the server on SQLite in `./data`, with seed accounts *(B0)* | `./gradlew :server:run --args="--dev"` |
-| Run it as it is deployed (server, PostgreSQL, MinIO) *(B0)* | `docker compose -f deploy/compose.yaml --profile full up` |
-| Run it with SQLite only *(B0)* | `docker compose -f deploy/compose.yaml up` |
-| Build the server image *(B0)* | `docker build -f deploy/Dockerfile -t kpui-backend .` |
+| Everything CI runs for one database (the contract lint and the image are separate jobs) | `./gradlew verify` |
+| The same on PostgreSQL (starts one with Testcontainers, needs Docker) | `./gradlew verify -Pdb=postgres` |
+| One test class | `./gradlew :db:test --tests 'dev.kpui.backend.db.DatabaseTest'` |
+| Run the server on SQLite in `./data` (localhost only, readable logs) | `./gradlew :server:run --args="--dev"` |
+| Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
+| The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
+| Build the image, start it on both databases and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
+| Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
 | Back up / restore an installation *(B5)* | `deploy/backup.sh <dir>` / `deploy/restore.sh <dir>` |
 | Create the GitHub labels, milestones and issues of the backlog (maintainer only) | `scripts/create-github-issues.sh` |
 
-There is no system Gradle; always use `./gradlew`.
+There is no system Gradle; always use `./gradlew`. The build needs JDK 21 (Gradle finds it as a
+toolchain); `-Pdb=postgres`, Compose and the smoke test need Docker. The settings and their
+`KPUI_*` environment variables are in `server/src/main/resources/kpui-defaults.conf` and
+`kpui-backend --help`.
 
 ## Layout of the repository
 
 ```
 api/openapi.yaml   the contract: the only source of the API, copied into kpui by the workspace script
-core/              ids (UUIDv7), clock, problem+json errors, pagination, configuration       (B0)
-db/                connection pools, the SQLite and PostgreSQL dialects, Flyway migrations   (B0)
+api/not-implemented.txt  the contract's operations the server does not serve yet
+build-logic/       the convention plugin every module applies (kpui.kotlin-jvm): JVM 21, tests, -Pdb
+core/              ids (UUIDv7), problem details                                              (B0)
+db/                the database (SQLite: one writer and readers; PostgreSQL: one pool), Flyway  (B0)
 auth/              accounts, passwords, device sessions, tokens, rate limits                 (B1)
 sync/              the generic sync engine: entities, push, pull, tombstones, change events  (B2)
 notes/             the notes and tasks collections: schemas, validation, limits              (B3)
 privacy/           export, erasure, retention jobs                                           (B5)
 blobs/             BlobStore (file system, S3), content hashes, resumable uploads            (B6)
 files/ photos/ pim/ push/                                                                    (phase 2, 3)
-server/            the Ktor application: configuration, wiring of the modules, main
-testing/           fixtures shared by the modules' tests: a test server, both databases, the contract validator
-deploy/            compose.yaml, Caddyfile, backup and restore scripts, the deployment guide
-dev/               seed data for development (accounts alice and bob)
+server/            the Ktor application: configuration, problems, request logs, health, wiring, main
+testing/           fixtures shared by the modules' tests: both databases, the contract validator
+deploy/            Dockerfile, compose files, the smoke test; later backups and the deployment guide
+dev/               seed data for development (accounts alice and bob)                         (B1)
 docs/              architecture.md, ROADMAP.md, PRIVACY.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh
 ```
@@ -59,7 +64,10 @@ continue without a named item, take the first open one whose dependencies have l
 - **The contract comes first.** A route, a field or a collection exists in `api/openapi.yaml`
   before it exists in code, on the same branch. Tests check every response against the
   contract (`testing/`'s validator); a route that the contract does not describe fails them.
-  Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`).
+  Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`). Route tests
+  use `serverTest { }` (in `server`'s tests), whose `client` fails on any response outside the
+  contract; `ContractCoverageTest` checks that served routes and the contract agree, with
+  `api/not-implemented.txt` for what is still to come.
 - **One sync engine.** Every type of user data that apps keep offline is a collection of the
   sync engine (`sync/`), not a set of CRUD routes of its own. A module defines its collections
   (name, payload schema, size limits) and the server-side work it does on them; it never
@@ -85,7 +93,8 @@ continue without a named item, take the first open one whose dependencies have l
 
 ## Verifying a change
 
-1. `./gradlew verify` (both databases; Docker must run for PostgreSQL).
+1. `./gradlew verify` and `./gradlew verify -Pdb=postgres` (Docker must run for the second).
+   A change to the image, Compose or the server's start: `deploy/smoke-test.sh`.
 2. A change to the contract: lint it, and in the workspace run `scripts/sync-openapi.sh --check`
    to see what the kpui client must follow.
 3. A change an app sees: run `docker compose -f deploy/compose.yaml up` and try it from the app

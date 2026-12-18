@@ -10,7 +10,7 @@ keeps the app's side.
 
 ### Phase 1: the MVP (notes and tasks in sync between devices)
 
-- [ ] B0 Scaffold, CI and a local server
+- [x] B0 Scaffold, CI and a local server
 - [ ] B1 Accounts, devices and sessions · Depends on: B0
 - [ ] B2 The sync engine · Depends on: B1
 - [ ] B3 Notes and tasks as collections · Depends on: B2
@@ -66,28 +66,30 @@ sign in to.
 
 ### B0 · Scaffold, CI and a local server
 
-- Gradle (the same Gradle, Kotlin and JDK versions as kpui) with the modules of
-  `docs/architecture.md`: `core`, `db`, `auth`, `sync`, `server`, `testing`. Each has its
-  `build.gradle.kts` from a convention plugin in `build-logic/`, so dependencies and compiler
-  settings are written once.
-- The server starts, runs the migrations, and answers `/healthz` and `/readyz`; JSON logs;
-  configuration from a file and `KPUI_*` variables.
-- `testing/`: `testServer { }` for Ktor's `testApplication` on SQLite or PostgreSQL (by
-  `-Pdb=`), and a validator that checks every response of every test against
-  `api/openapi.yaml`.
-- `deploy/compose.yaml`: the server with SQLite by default; a `full` profile adds PostgreSQL
-  and MinIO. `deploy/Dockerfile` builds the image. `dev/seed.yaml` makes the accounts `alice`
-  and `bob` when the server starts with `--dev`.
-- CI (GitHub Actions): lint the contract, `./gradlew verify` on SQLite and on PostgreSQL, build
-  the image. `verify` includes the tests and the check that every operation in the contract
-  has a route.
-- Check: `docker compose up`, then `curl localhost:8080/healthz`.
+- Gradle (the same Gradle and Kotlin as kpui, JDK 21) with the modules B0 needs: `core`, `db`,
+  `server`, `testing`; later items add theirs (`auth` with B1, `sync` with B2). Each applies the
+  convention plugin in `build-logic/`, so compiler and test settings are written once.
+- The server starts, migrates (waiting up to a minute for the database), and answers
+  `/healthz` and `/readyz`; errors as problem details; one JSON log line per request with the
+  route template, never the path or query; configuration from defaults, a file and `KPUI_*`
+  variables (`KPUI_DB_PASSWORD_FILE` for secrets); an epoch in `server_state` for B2 and B5.
+- `testing/`: fresh test databases on SQLite or PostgreSQL (by `-Pdb=`, Testcontainers), and a
+  validator that checks every response of every route test against `api/openapi.yaml`;
+  `ContractCoverageTest` with `api/not-implemented.txt`.
+- `deploy/Dockerfile` (a jlink runtime, an unprivileged user, a read-only container),
+  `deploy/compose.yaml` with SQLite and `deploy/compose.postgres.yaml` for PostgreSQL;
+  `deploy/smoke-test.sh` starts both. MinIO comes with B6, the seed accounts with B1.
+- CI (GitHub Actions): lint the contract, `./gradlew verify` on SQLite and on PostgreSQL, the
+  smoke test of the image.
+- Check: `docker compose -f deploy/compose.yaml up --build`, then `curl localhost:8080/readyz`.
 
 ### B1 · Accounts, devices and sessions
 
 - The routes of the contract's `auth`, `account` and `devices` tags: sign in, refresh, sign
   out, register with an invite, list and revoke devices, the account itself.
 - Setup token at first start, `admin create-user` and `admin invite` on the command line.
+- `dev/seed.yaml`: the accounts `alice` and `bob`, made when the server starts with `--dev`.
+- A limit on request bodies for every route (B0 has no route that reads one).
 - Argon2id; tokens as in the architecture (opaque, hashed, rotating refresh, reuse revokes the
   session); rate limits with growing delays.
 - Tests: sign-in, refresh rotation and reuse, revoking a device ends its access at once, rate

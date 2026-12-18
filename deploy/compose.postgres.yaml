@@ -1,0 +1,31 @@
+# PostgreSQL instead of SQLite, on top of compose.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build
+# The password defaults to a development value; set KPUI_DB_PASSWORD in an .env file next to
+# this one (never committed) for anything else. PostgreSQL is not published on a host port.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: kpui
+      POSTGRES_USER: kpui
+      POSTGRES_PASSWORD: ${KPUI_DB_PASSWORD:-kpui-dev-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kpui -d kpui"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  server:
+    environment:
+      KPUI_DB_URL: jdbc:postgresql://postgres:5432/kpui
+      KPUI_DB_USER: kpui
+      KPUI_DB_PASSWORD: ${KPUI_DB_PASSWORD:-kpui-dev-only}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata: {}

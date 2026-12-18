@@ -1,0 +1,60 @@
+package dev.kpui.backend.server
+
+import dev.kpui.backend.db.Dialect
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ServerConfigTest {
+    private fun file(text: String): File = Files.createTempFile("kpui", ".conf").toFile().apply { writeText(text) }
+
+    @Test
+    fun theDefaultsServeSqliteInTheDataDirectory() {
+        val config = ServerConfig.load(CommandLine(), environment = emptyMap())
+        assertEquals("0.0.0.0", config.host)
+        assertEquals(8080, config.port)
+        assertEquals(Dialect.SQLITE, config.db.dialect)
+        assertEquals("jdbc:sqlite:" + Path.of("data/kpui.db").toAbsolutePath().normalize(), config.db.url)
+        assertNull(config.db.password)
+    }
+
+    @Test
+    fun developmentListensOnLocalhostOnly() {
+        assertEquals("127.0.0.1", ServerConfig.load(CommandLine(dev = true), environment = emptyMap()).host)
+    }
+
+    @Test
+    fun theEnvironmentWinsOverTheFileAndTheFileOverTheDefaults() {
+        val conf = file("kpui.http.port = 9000\nkpui.http.host = \"10.0.0.1\"\nkpui.db.max-pool-size = 3")
+        val config = ServerConfig.load(
+            CommandLine(dev = true, configFile = conf),
+            environment = mapOf("KPUI_HTTP_PORT" to "9100", "KPUI_DB_URL" to "jdbc:postgresql://db/kpui", "KPUI_DB_USER" to "kpui"),
+        )
+        assertEquals(9100, config.port)
+        assertEquals("10.0.0.1", config.host, "the file wins over --dev")
+        assertEquals(3, config.db.maxPoolSize)
+        assertEquals(Dialect.POSTGRESQL, config.db.dialect)
+        assertEquals("kpui", config.db.user)
+    }
+
+    @Test
+    fun aPasswordCanComeFromAFile() {
+        val secret = file("s3cret\n")
+        val config = ServerConfig.load(CommandLine(), environment = mapOf("KPUI_DB_PASSWORD_FILE" to secret.path))
+        assertEquals("s3cret", config.db.password)
+    }
+
+    @Test
+    fun theCommandLineIsParsed() {
+        val parsed = CommandLine.parse(arrayOf("--dev", "--config", "/etc/kpui.conf"))
+        assertTrue(parsed.dev)
+        assertEquals(File("/etc/kpui.conf"), parsed.configFile)
+        assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("--verbose")) }
+        assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("--config")) }
+    }
+}

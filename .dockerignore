@@ -1,0 +1,9 @@
+# Only the sources reach the image build; never local data, secrets or build output.
+.git
+.gradle
+.kotlin
+.idea
+.claude
+**/build
+data
+.env

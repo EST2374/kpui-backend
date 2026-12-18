@@ -247,5 +247,9 @@ encrypts with Trixnity. The sync engine is not used for chat: Matrix has its own
 - Backups: SQLite with its online backup (`VACUUM INTO`), PostgreSQL with `pg_dump`, then the
   blobs (content-addressed, so a copy taken after the database dump is consistent with it).
   A restore changes the server's `epoch`, so that every client resyncs. Encrypted off-site
-  copies with restic are described in the deployment guide.
-- TLS ends at a reverse proxy (Caddy in the Compose file).
+  copies with restic are described in the deployment guide (`docs/DEPLOYMENT.md`); the scripts
+  are `deploy/backup.sh` and `deploy/restore.sh`, and the smoke test runs both.
+- Retention: a job in the server (`privacy/Retention.kt`) runs at start and then daily and
+  removes tombstones, remembered mutation results, and ended sessions and invites past their
+  periods (`kpui.retention`).
+- TLS ends at a reverse proxy (Caddy in `deploy/compose.caddy.yaml`).

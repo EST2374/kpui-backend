@@ -1,0 +1,30 @@
+# Caddy in front of the server, for an installation reachable from the internet under a domain
+# (docs/DEPLOYMENT.md). On top of compose.yaml, and compose.postgres.yaml if used:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build
+# KPUI_DOMAIN and KPUI_ACME_EMAIL go into deploy/.env (never committed).
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      KPUI_DOMAIN: ${KPUI_DOMAIN:?set KPUI_DOMAIN in deploy/.env}
+      KPUI_ACME_EMAIL: ${KPUI_ACME_EMAIL:?set KPUI_ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  server:
+    environment:
+      # Only Caddy reaches the server; it sets X-Forwarded-For to the client's address.
+      KPUI_HTTP_TRUST_FORWARDED_HEADERS: "true"
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

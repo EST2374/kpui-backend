@@ -3,6 +3,7 @@ package dev.kpui.backend.server
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import dev.kpui.backend.db.DatabaseConfig
+import dev.kpui.backend.privacy.RetentionConfig
 import java.io.File
 import java.nio.file.Path
 
@@ -30,9 +31,14 @@ Administration, on the configured database, instead of serving:
                    create an account; the password is read from standard input
   admin invite [--admin]
                    print an invite token for registering one account (valid 7 days)
+  admin backup <file>
+                   copy the SQLite database to a new file while the server runs
+  admin renew-epoch
+                   after restoring a backup: make every device resync in full
 Environment variables override the settings: KPUI_HTTP_HOST, KPUI_HTTP_PORT,
 KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
-(or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE."""
+(or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE, KPUI_RETENTION_TOMBSTONES,
+KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED (durations such as 90d)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -72,6 +78,8 @@ public data class ServerConfig(
      * rate limits use it; without it, every client behind the proxy shares the proxy's limits.
      */
     val trustForwardedHeaders: Boolean = false,
+    /** How long the server keeps tombstones, mutation results and expired sessions. */
+    val retention: RetentionConfig = RetentionConfig(),
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -84,6 +92,9 @@ public data class ServerConfig(
             "KPUI_DB_USER" to "kpui.db.user",
             "KPUI_DB_PASSWORD" to "kpui.db.password",
             "KPUI_DB_MAX_POOL_SIZE" to "kpui.db.max-pool-size",
+            "KPUI_RETENTION_TOMBSTONES" to "kpui.retention.tombstones",
+            "KPUI_RETENTION_MUTATION_RESULTS" to "kpui.retention.mutation-results",
+            "KPUI_RETENTION_EXPIRED" to "kpui.retention.expired",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -120,6 +131,11 @@ public data class ServerConfig(
                 ),
                 dev = dev,
                 trustForwardedHeaders = config.getBoolean("http.trust-forwarded-headers"),
+                retention = RetentionConfig(
+                    tombstones = config.getDuration("retention.tombstones"),
+                    mutationResults = config.getDuration("retention.mutation-results"),
+                    expired = config.getDuration("retention.expired"),
+                ),
             )
         }
     }

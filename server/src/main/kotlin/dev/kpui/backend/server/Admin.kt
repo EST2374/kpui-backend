@@ -3,6 +3,8 @@ package dev.kpui.backend.server
 import com.typesafe.config.ConfigFactory
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.Roles
+import dev.kpui.backend.db.Dialect
+import dev.kpui.backend.db.ServerState
 import java.io.BufferedReader
 import java.io.File
 import java.io.PrintStream
@@ -13,7 +15,8 @@ import java.io.PrintStream
  */
 public object AdminCommand {
     /** Runs [args] (after `admin`); returns the process's exit code. */
-    public suspend fun run(auth: Auth, args: List<String>, input: BufferedReader, out: PrintStream, err: PrintStream): Int {
+    public suspend fun run(services: Services, args: List<String>, input: BufferedReader, out: PrintStream, err: PrintStream): Int {
+        val auth = services.auth
         val flags = args.filter { it.startsWith("--") }.toSet()
         val words = args.filterNot { it.startsWith("--") }
         val role = if ("--admin" in flags) Roles.ADMIN else Roles.MEMBER
@@ -43,6 +46,37 @@ public object AdminCommand {
                     err.println(e.message)
                     1
                 }
+            }
+            "backup" -> {
+                // SQLite only: PostgreSQL is backed up with pg_dump (deploy/backup.sh).
+                if (words.size != 2) {
+                    err.println("Usage: kpui-backend admin backup <file>")
+                    return 2
+                }
+                if (services.db.dialect != Dialect.SQLITE) {
+                    err.println("admin backup copies SQLite; back up PostgreSQL with pg_dump (deploy/backup.sh)")
+                    return 1
+                }
+                val target = File(words[1])
+                if (target.exists()) {
+                    err.println("$target exists already")
+                    return 1
+                }
+                // A consistent copy while the server runs: VACUUM INTO reads one snapshot.
+                services.db.read { connection ->
+                    connection.prepareStatement("VACUUM INTO ?").use {
+                        it.setString(1, target.path)
+                        it.execute()
+                    }
+                }
+                out.println("Backed up to $target")
+                0
+            }
+            "renew-epoch" -> {
+                // After a restore: every device's sync token names the old epoch, so each takes a
+                // full snapshot instead of trusting positions the restored data may lack.
+                out.println("New epoch ${ServerState.renewEpoch(services.db)}")
+                0
             }
             "invite" -> {
                 if (words.size != 1) {

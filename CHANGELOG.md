@@ -5,6 +5,20 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B5: export of an account as a ZIP of JSON (`POST /api/v1/account/export`, one a minute per
+  device) and its erasure with the password (`DELETE /api/v1/account`: the account, its
+  sessions, memberships, mutation results and the spaces only it was in, at once; guessing the
+  password is limited like sign-in) in the new module `privacy`; a retention job at start and
+  daily for tombstones (180 days), mutation results (30 days) and ended sessions and invites
+  (30 days), set by `kpui.retention` or `KPUI_RETENTION_*`; `admin backup <file>` (SQLite's
+  `VACUUM INTO`) and `admin renew-epoch`; `deploy/backup.sh` and `deploy/restore.sh` for both
+  databases, run by the smoke test; `deploy/compose.caddy.yaml` with a `Caddyfile` for TLS
+  under a domain; a test that the server resolves no host name and opens no connection
+  outside; `docs/DEPLOYMENT.md`, and `docs/PRIVACY.md` with what is stored for how long.
+  No new dependencies.
+- Contract 0.1.5: `deleteAccount` documents 400 and 429 and the wrong-password problem;
+  `exportAccount` describes the ZIP's files.
+
 - B3: the collections `notes`, `note_folders`, `tasks` and `task_lists` (module `notes`), their
   payloads checked as the contract's schemas say (tests compare both on samples), 1 MiB per
   note or task and 16 KiB per folder or list; `checkPayload { }` for the checks of later

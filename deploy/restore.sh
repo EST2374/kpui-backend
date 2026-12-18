@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Restores a backup made by deploy/backup.sh into an installation, replacing its data, and
+# renews the server's epoch so that every device resyncs in full (docs/architecture.md,
+# "Pulling changes"). The server is stopped meanwhile.
+#
+#   deploy/restore.sh <dir> [compose files...]     (the same compose files as the backup's)
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 <dir> [compose files...]" >&2
+  exit 2
+fi
+source_dir="$(cd "$1" && pwd)"
+shift
+cd "$(dirname "${BASH_SOURCE[0]}")"
+files=("${@:-compose.yaml}")
+compose=(docker compose)
+for f in "${files[@]}"; do compose+=(-f "$f"); done
+
+kind="$(cat "$source_dir/database")"
+if "${compose[@]}" config --services | grep -qx postgres; then installed=postgresql; else installed=sqlite; fi
+if [[ "$kind" != "$installed" ]]; then
+  echo "The backup is of $kind, the installation runs $installed" >&2
+  exit 1
+fi
+
+"${compose[@]}" stop server
+if [[ "$kind" == "postgresql" ]]; then
+  "${compose[@]}" up -d --wait postgres
+  "${compose[@]}" exec -T postgres pg_restore -U kpui -d kpui --clean --if-exists --no-owner < "$source_dir/kpui.pgdump"
+else
+  # Written by the server's own user, so that it owns the file. The old database's WAL files
+  # belong to it; left beside the restored file they would be replayed into it.
+  "${compose[@]}" run --rm --no-deps -T --entrypoint sh server \
+    -c 'rm -f /data/kpui.db /data/kpui.db-wal /data/kpui.db-shm && cat > /data/kpui.db' < "$source_dir/kpui.db"
+fi
+"${compose[@]}" run --rm --no-deps server admin renew-epoch
+"${compose[@]}" start server
+echo "Restored $source_dir; devices will resync in full"

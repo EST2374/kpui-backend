@@ -1,0 +1,15 @@
+# The reverse proxy of an installation reachable from the internet (docs/DEPLOYMENT.md): TLS
+# with certificates from Let's Encrypt, plain HTTP only for the ACME challenge and redirects.
+# Caddy writes no access log unless one is configured here, so client addresses stay out of
+# every log (docs/PRIVACY.md, rule 4).
+{
+	email {$KPUI_ACME_EMAIL}
+}
+
+{$KPUI_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# Caddy replaces X-Forwarded-For with the client's address, which the server trusts for its
+	# rate limits (KPUI_HTTP_TRUST_FORWARDED_HEADERS in compose.caddy.yaml). The events stream
+	# (Server-Sent Events) is passed through unbuffered, as Caddy does for text/event-stream.
+	reverse_proxy server:8080
+}

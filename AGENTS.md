@@ -8,11 +8,11 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 to B3 have landed: the build, the server with `/healthz` and `/readyz`, the
-test fixtures, the image, accounts, device sessions and invites, the sync engine, and the notes
-and tasks collections. Next are B4 (the first slice, in kpui) and B5 (export, erasure,
-retention, backups; `docs/ROADMAP.md`); the operations not served yet are listed in
-`api/not-implemented.txt`.
+**Status:** B0 to B3 and B5 have landed: the build, the server with `/healthz` and `/readyz`,
+the test fixtures, the image, accounts, device sessions and invites, the sync engine, the notes
+and tasks collections, export and erasure of an account, the retention job, and backups. Next
+is B4 (the first slice, in kpui), then phase 2 (`docs/ROADMAP.md`). Every operation of the
+contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
 ## Commands
 
@@ -28,7 +28,10 @@ retention, backups; `docs/ROADMAP.md`); the operations not served yet are listed
 | The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
 | Build the image, start it on both databases and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
 | Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
-| Back up / restore an installation *(B5)* | `deploy/backup.sh <dir>` / `deploy/restore.sh <dir>` |
+| Back up / restore an installation (compose files after the directory, relative to `deploy/`) | `deploy/backup.sh <dir> [files...]` / `deploy/restore.sh <dir> [files...]` |
+| Copy the SQLite database while the server runs / make every device resync after a restore | `kpui-backend admin backup <file>` / `kpui-backend admin renew-epoch` |
+| Run the image behind Caddy with TLS for a domain (`docs/DEPLOYMENT.md`) | `docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build` |
+| The smoke test with an image already built as `kpui-backend:dev` | `KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh` |
 | Create the GitHub labels, milestones and issues of the backlog (maintainer only) | `scripts/create-github-issues.sh` |
 
 There is no system Gradle; always use `./gradlew`. The build needs JDK 21 (Gradle finds it as a
@@ -52,9 +55,9 @@ blobs/             BlobStore (file system, S3), content hashes, resumable upload
 files/ photos/ pim/ push/                                                                    (phase 2, 3)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
-deploy/            Dockerfile, compose files, the smoke test; later backups and the deployment guide
+deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy), the smoke test, backup and restore
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
-docs/              architecture.md, ROADMAP.md, PRIVACY.md
+docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh
 ```
 

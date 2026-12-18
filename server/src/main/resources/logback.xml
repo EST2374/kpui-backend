@@ -1,0 +1,20 @@
+<!-- Production logs: one JSON object per line on stdout, for the container runtime to collect.
+     What may appear in them is limited by docs/PRIVACY.md, rule 4. -->
+<configuration>
+  <appender name="json" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="ch.qos.logback.classic.encoder.JsonEncoder">
+      <withSequenceNumber>false</withSequenceNumber>
+      <withNanoseconds>false</withNanoseconds>
+      <withContext>false</withContext>
+      <withArguments>false</withArguments>
+      <withMessage>false</withMessage>
+      <withFormattedMessage>true</withFormattedMessage>
+    </encoder>
+  </appender>
+  <logger name="com.zaxxer.hikari" level="WARN"/>
+  <logger name="io.netty" level="WARN"/>
+  <logger name="io.ktor" level="WARN"/>
+  <root level="INFO">
+    <appender-ref ref="json"/>
+  </root>
+</configuration>

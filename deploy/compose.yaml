@@ -1,0 +1,27 @@
+# The server for development and small installations, with SQLite in a volume:
+#   docker compose -f deploy/compose.yaml up --build
+# With PostgreSQL instead, add the second file:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build
+# The port is bound to localhost only: in a real installation a reverse proxy with TLS sits in
+# front (the deployment guide of roadmap B5).
+name: kpui-backend
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: kpui-backend:dev
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      # The SQLite driver unpacks its native library here and loads it, so this one place in
+      # the otherwise read-only container allows executing.
+      - /tmp:exec,mode=1777
+    restart: unless-stopped
+
+volumes:
+  data: {}

@@ -5,8 +5,13 @@ devices, offline-first sync, notes and tasks, files, photos, contacts and calend
 without Google. Built to run in a family's home or on a small server in the EU, with no
 third parties and the GDPR in mind.
 
-**Status: design.** The API contract, the architecture and the roadmap are written; the code
-starts with roadmap item B0.
+**Status: early.** The server runs (roadmap B0): health checks, SQLite or PostgreSQL, the
+image and CI. Accounts and sync come next (B1, B2).
+
+```bash
+docker compose -f deploy/compose.yaml up --build
+curl localhost:8080/readyz
+```
 
 - [docs/architecture.md](docs/architecture.md): the stack, the modules, authentication and the
   sync engine.

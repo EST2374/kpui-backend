@@ -2,6 +2,7 @@ package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.testing.TestClock
 import dev.kpui.backend.testing.TestDatabases
@@ -33,7 +34,7 @@ class ServerTest(
  */
 fun serverTest(
     trustForwardedHeaders: Boolean = false,
-    collections: Collections = Collections(),
+    collections: Collections = Collections(NotesCollections.all),
     eventsHeartbeat: Duration = 25.seconds,
     block: suspend ServerTest.() -> Unit,
 ) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.1.3
+  version: 0.1.4
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -878,6 +878,13 @@ components:
       description: |
         Hybrid logical clock values per field name, written by clients for per-field
         last-writer-wins merges. The server stores them and never interprets them.
+
+        A value is `<unix milliseconds, 13 digits>-<counter, 4 digits>-<device id>`, for
+        example `1766102400000-0000-0193f2c4-...`, so that comparing two values as strings
+        orders them; the device id breaks ties. A device sets a field's value whenever it
+        changes the field: the larger of its clock and the largest value it has seen, with
+        the counter raised when the milliseconds are equal. Merging two versions keeps, field
+        by field, the side whose value is larger; a field without a value loses to one with.
       additionalProperties:
         type: string
         maxLength: 64
@@ -885,9 +892,15 @@ components:
     NotePayload:
       type: object
       description: |
-        Collection `notes`. Merge rule: `body` by three-way merge against the client's base,
-        keeping a conflict copy when it cannot merge cleanly; every other field by
-        `field_clock`.
+        Collection `notes`, at most 1 MiB as UTF-8 JSON (`sync.payload_too_large`).
+
+        Merge rule: `body` by a three-way merge of lines against the version the client last
+        had from the server. Where both sides changed the same lines differently, the server's
+        version stays in this note and the client's version becomes a new note (a conflict
+        copy: a new id, the same folder and tags, the title followed by " (conflict)"), so that
+        nothing is lost. Every other field by `field_clock`. A deletion wins over an edit made
+        offline: a note is deleted only by emptying the trash, which the user did on purpose.
+        Moving a note to the trash is setting `trashed_at`, an edit like any other.
       required: [title, body]
       properties:
         title:
@@ -920,7 +933,10 @@ components:
           $ref: "#/components/schemas/FieldClock"
     NoteFolderPayload:
       type: object
-      description: "Collection `note_folders`. Merge rule: every field by `field_clock`."
+      description: |
+        Collection `note_folders`, at most 16 KiB. Merge rule: every field by `field_clock`;
+        a deletion wins over an edit. Notes in a deleted folder keep their `folder_id` and are
+        shown outside any folder until the client moves them.
       required: [name]
       properties:
         name:
@@ -935,9 +951,16 @@ components:
     TaskPayload:
       type: object
       description: |
-        Collection `tasks`. Merge rule: every field by `field_clock`; `checklist` items by
-        their own ids, each merged by its fields. Reminders fire on the devices; the server
-        only stores them.
+        Collection `tasks`, at most 1 MiB as UTF-8 JSON. Reminders fire on the devices; the
+        server only stores them.
+
+        Merge rule: every field by `field_clock`, except `checklist`, which merges by item id
+        against the version the client last had: an item added on either side is kept, an
+        item removed on either side is removed, and an item changed on both sides takes the
+        side whose task `field_clock.checklist` is larger. Items keep the order of the side
+        with the larger `field_clock.checklist`, with added items of the other side at the
+        end. A deletion wins over an edit. `order` is a fractional index: tasks sort by it as
+        strings, then by id.
       required: [title, done]
       properties:
         title:
@@ -1004,7 +1027,10 @@ components:
           $ref: "#/components/schemas/FieldClock"
     TaskListPayload:
       type: object
-      description: "Collection `task_lists`. Merge rule: every field by `field_clock`."
+      description: |
+        Collection `task_lists`, at most 16 KiB. Merge rule: every field by `field_clock`; a
+        deletion wins over an edit. Tasks of a deleted list keep their `list_id` and are shown
+        in no list until the client moves them.
       required: [name]
       properties:
         name:

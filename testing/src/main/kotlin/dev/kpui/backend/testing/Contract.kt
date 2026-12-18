@@ -78,6 +78,15 @@ public object Contract {
         }.map { "${operation.operationId} $status: ${it.message}" }
     }
 
+    /**
+     * The problems of [json] against the component schema [component] (`NotePayload`), empty if
+     * it is valid; for checks that the server writes in Kotlin, such as payload schemas.
+     */
+    public fun problemsWithSchema(component: String, json: String): List<String> =
+        schemaFor("#/components/schemas/$component").validate(ObjectMapper().readTree(json)) { context ->
+            context.executionConfig = ExecutionConfig.builder().formatAssertionsEnabled(true).build()
+        }.map { it.message }
+
     private fun schemaFor(ref: String): Schema = schemas.getOrPut(ref) {
         registry.getSchema(SchemaLocation.of(DOCUMENT_IRI + ref))
     }

@@ -109,9 +109,15 @@ public class Database private constructor(
             if (Database::class.java.classLoader.getResource(dialectFolder) != null) add("classpath:$dialectFolder")
         }
         // Flyway gets connections of its own instead of the pools: it may hold two at a time,
-        // and SQLite's writer pool has one.
+        // and SQLite's writer pool has one. On SQLite they switch the file to WAL first, as the
+        // pools' connections would, and wait for locks like those do.
+        val url = if (dialect == Dialect.SQLITE) {
+            config.url + (if ('?' in config.url) "&" else "?") + "journal_mode=WAL&busy_timeout=5000"
+        } else {
+            config.url
+        }
         Flyway.configure()
-            .dataSource(config.url, config.user, config.password)
+            .dataSource(url, config.user, config.password)
             .locations(*locations.toTypedArray())
             .load()
             .migrate()
@@ -150,6 +156,9 @@ public class Database private constructor(
                 // 503 while the database is still starting (Compose, Kubernetes).
                 initializationFailTimeout = -1
                 if (config.dialect == Dialect.SQLITE) {
+                    // No connections opened ahead in the background: one switching a new file to
+                    // WAL while Flyway migrates it can deadlock the two (SQLITE_BUSY at once).
+                    minimumIdle = 0
                     // Passed to the SQLite driver as pragmas on every connection.
                     addDataSourceProperty("journal_mode", "WAL")
                     addDataSourceProperty("synchronous", "NORMAL")

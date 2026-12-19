@@ -11,7 +11,7 @@ keeps the app's side.
 ### Phase 1: the MVP (notes and tasks in sync between devices)
 
 - [x] B0 Scaffold, CI and a local server
-- [ ] B1 Accounts, devices and sessions · Depends on: B0
+- [x] B1 Accounts, devices and sessions · Depends on: B0
 - [ ] B2 The sync engine · Depends on: B1
 - [ ] B3 Notes and tasks as collections · Depends on: B2
 - [ ] B4 The first slice in kpui: notes and tasks sync · Depends on: B3 (work in kpui)
@@ -88,7 +88,7 @@ sign in to.
 - The routes of the contract's `auth`, `account` and `devices` tags: sign in, refresh, sign
   out, register with an invite, list and revoke devices, the account itself.
 - Setup token at first start, `admin create-user` and `admin invite` on the command line.
-- `dev/seed.yaml`: the accounts `alice` and `bob`, made when the server starts with `--dev`.
+- `dev/seed.conf`: the accounts `alice` and `bob`, made when the server starts with `--dev`.
 - A limit on request bodies for every route (B0 has no route that reads one).
 - Argon2id; tokens as in the architecture (opaque, hashed, rotating refresh, reuse revokes the
   session); rate limits with growing delays.

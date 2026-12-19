@@ -1,10 +1,14 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.Passwords
+import dev.kpui.backend.auth.install
 import dev.kpui.backend.db.Database
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
+import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.callid.CallId
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
@@ -19,7 +23,20 @@ import java.util.HexFormat
 public class Services(
     public val db: Database,
     public val clock: Clock = Clock.systemUTC(),
-)
+    /** Argon2id at full cost; tests pass [Passwords.forTests]. */
+    passwords: Passwords = Passwords(),
+    /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
+    public val trustForwardedHeaders: Boolean = false,
+) {
+    /** Accounts, device sessions and invites. */
+    public val auth: Auth = Auth(db, clock, passwords)
+}
+
+/**
+ * The largest request body of most routes. The contract's bodies are small JSON objects; the
+ * sync push of B2 sets a larger limit of its own.
+ */
+public const val DEFAULT_BODY_LIMIT: Long = 64 * 1024
 
 /**
  * JSON as the contract writes it: `snake_case` fields, no `null`s, unknown fields ignored (so
@@ -49,8 +66,10 @@ public fun Application.kpuiModule(services: Services) {
     }
     install(RequestLogging)
     installProblems()
+    install(RequestBodyLimit) { bodyLimit { DEFAULT_BODY_LIMIT } }
 
     routing {
         healthRoutes(services.db)
+        services.auth.install(this, services.trustForwardedHeaders)
     }
 }

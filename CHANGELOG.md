@@ -5,6 +5,15 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B1: accounts, device sessions and invites (module `auth`): sign-in, registration with an
+  invite or the setup token printed at the first start, refresh with rotation (reusing a
+  refresh token revokes its session), sign-out, the account, the device list with renaming and
+  revoking; Argon2id passwords, tokens stored as SHA-256 only, growing delays for guessed
+  passwords and invites, a limit on request bodies (`request.too_large`), the commands
+  `admin create-user` and `admin invite`, and the development accounts of `dev/seed.conf`.
+  Export and erasure of this data come with B5.
+- Contract 0.1.2: `listDevices` and `listSpaces` document 400 for an invalid `limit` or `cursor`.
+
 - B0: the Gradle build (`core`, `db`, `testing`, `server`, a convention plugin), the server
   with `/healthz` and `/readyz`, problem details, request logs without paths or queries,
   configuration from a file and `KPUI_*` variables, SQLite and PostgreSQL with Flyway, tests on

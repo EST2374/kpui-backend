@@ -7,6 +7,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.nio.file.Files
 import kotlin.system.exitProcess
 
@@ -32,9 +33,28 @@ public fun main(args: Array<String>) {
     val db = Database.connect(config.db)
     migrateWhenReachable(db, log)
     runBlocking { ServerState.epoch(db) }
+    val services = Services(db, trustForwardedHeaders = config.trustForwardedHeaders)
+
+    commandLine.admin?.let { command ->
+        val code = runBlocking { AdminCommand.run(services.auth, command, System.`in`.bufferedReader(), System.out, System.err) }
+        db.close()
+        exitProcess(code)
+    }
+    runBlocking {
+        if (commandLine.dev) {
+            val created = DevSeed.apply(services.auth, File("dev/seed.conf"))
+            if (created.isNotEmpty()) log.info("Created the development accounts {}", created.joinToString())
+        }
+        // The way to the first account without a mail server: a token on the console, valid a day
+        // and replaced at every start until it is used. Printed, not logged, as it is a secret.
+        services.auth.renewSetupToken()?.let { token ->
+            println("No account exists yet. Register the first one, an admin, with this setup token (valid 24 hours):")
+            println("  $token")
+        }
+    }
 
     val server = embeddedServer(Netty, port = config.port, host = config.host) {
-        kpuiModule(Services(db))
+        kpuiModule(services)
     }
     server.monitor.subscribe(ApplicationStopped) { db.close() }
     log.atInfo()

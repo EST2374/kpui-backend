@@ -8,9 +8,10 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 has landed: the build, the server with `/healthz` and `/readyz`, the test
-fixtures and the image. The API's operations come with B1 onwards (`docs/ROADMAP.md`); the ones
-not served yet are listed in `api/not-implemented.txt`.
+**Status:** B0 and B1 have landed: the build, the server with `/healthz` and `/readyz`, the
+test fixtures, the image, and accounts, device sessions and invites. The other operations come
+with B2 onwards (`docs/ROADMAP.md`); the ones not served yet are listed in
+`api/not-implemented.txt`.
 
 ## Commands
 
@@ -20,7 +21,8 @@ not served yet are listed in `api/not-implemented.txt`.
 | Everything CI runs for one database (the contract lint and the image are separate jobs) | `./gradlew verify` |
 | The same on PostgreSQL (starts one with Testcontainers, needs Docker) | `./gradlew verify -Pdb=postgres` |
 | One test class | `./gradlew :db:test --tests 'dev.kpui.backend.db.DatabaseTest'` |
-| Run the server on SQLite in `./data` (localhost only, readable logs) | `./gradlew :server:run --args="--dev"` |
+| Run the server on SQLite in `./data` (localhost only, readable logs, accounts `alice` and `bob` from `dev/seed.conf`) | `./gradlew :server:run --args="--dev"` |
+| Make an account or an invite on the configured database | `kpui-backend admin create-user <username> <display name> [--admin]` (password on stdin) / `kpui-backend admin invite [--admin]`; from the repository `./gradlew :server:run --args="--dev admin invite"` |
 | Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
 | The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
 | Build the image, start it on both databases and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
@@ -50,7 +52,7 @@ files/ photos/ pim/ push/                                                       
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
 deploy/            Dockerfile, compose files, the smoke test; later backups and the deployment guide
-dev/               seed data for development (accounts alice and bob)                         (B1)
+dev/               seed.conf: accounts for development (alice and bob)                         (B1)
 docs/              architecture.md, ROADMAP.md, PRIVACY.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh
 ```

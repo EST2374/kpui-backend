@@ -13,14 +13,26 @@ public data class CommandLine(
     /** A HOCON file with settings, over the defaults and under the environment. */
     val configFile: File? = null,
     val help: Boolean = false,
+    /**
+     * An administration command instead of serving, with its arguments:
+     * `admin create-user ...` or `admin invite ...` (see [AdminCommand]).
+     */
+    val admin: List<String>? = null,
 ) {
     public companion object {
         /** Usage, for `--help` and mistakes. */
-        public const val USAGE: String = """Usage: kpui-backend [--dev] [--config <file>]
-  --dev            listen on 127.0.0.1 and log readable lines instead of JSON
+        public const val USAGE: String = """Usage: kpui-backend [--dev] [--config <file>] [admin <command>]
+  --dev            listen on 127.0.0.1 and log readable lines instead of JSON; create the
+                   development accounts of dev/seed.conf if it exists
   --config <file>  read settings from a HOCON file (see server/src/main/resources/kpui-defaults.conf)
-Environment variables override both: KPUI_HTTP_HOST, KPUI_HTTP_PORT, KPUI_DATA_DIR, KPUI_DB_URL,
-KPUI_DB_USER, KPUI_DB_PASSWORD (or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE."""
+Administration, on the configured database, instead of serving:
+  admin create-user <username> <display name> [--admin]
+                   create an account; the password is read from standard input
+  admin invite [--admin]
+                   print an invite token for registering one account (valid 7 days)
+Environment variables override the settings: KPUI_HTTP_HOST, KPUI_HTTP_PORT,
+KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
+(or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -33,6 +45,11 @@ KPUI_DB_USER, KPUI_DB_PASSWORD (or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE
                     "--config" -> {
                         require(rest.hasNext()) { "--config needs a file" }
                         result.copy(configFile = File(rest.next()))
+                    }
+                    "admin" -> {
+                        val command = buildList { while (rest.hasNext()) add(rest.next()) }
+                        require(command.isNotEmpty()) { "admin needs a command: create-user or invite" }
+                        result.copy(admin = command)
                     }
                     else -> throw IllegalArgumentException("Unknown argument: $arg")
                 }
@@ -50,12 +67,18 @@ public data class ServerConfig(
     val dataDir: Path,
     val db: DatabaseConfig,
     val dev: Boolean,
+    /**
+     * Whether a reverse proxy in front appends the client's address to `X-Forwarded-For`. Only
+     * rate limits use it; without it, every client behind the proxy shares the proxy's limits.
+     */
+    val trustForwardedHeaders: Boolean = false,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
         private val ENVIRONMENT = mapOf(
             "KPUI_HTTP_HOST" to "kpui.http.host",
             "KPUI_HTTP_PORT" to "kpui.http.port",
+            "KPUI_HTTP_TRUST_FORWARDED_HEADERS" to "kpui.http.trust-forwarded-headers",
             "KPUI_DATA_DIR" to "kpui.data-dir",
             "KPUI_DB_URL" to "kpui.db.url",
             "KPUI_DB_USER" to "kpui.db.user",
@@ -96,6 +119,7 @@ public data class ServerConfig(
                     maxPoolSize = config.getInt("db.max-pool-size"),
                 ),
                 dev = dev,
+                trustForwardedHeaders = config.getBoolean("http.trust-forwarded-headers"),
             )
         }
     }

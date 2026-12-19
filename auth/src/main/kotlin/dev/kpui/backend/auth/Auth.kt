@@ -202,6 +202,73 @@ public class Auth(
         }
     }
 
+    // ---- privacy: export, erasure, retention ----
+
+    /** Whether [password] is the password of [principal]'s account (for confirming a step). */
+    public suspend fun checkPassword(principal: Principal, password: String): Boolean {
+        val hash = db.read { passwordHash(it, principal.accountId) }
+        return passwords.verify(password, hash)
+    }
+
+    /** The username of [principal]'s account, for rate limits keyed by it. */
+    public suspend fun username(principal: Principal): String? = db.read { accountById(it, principal.accountId)?.username }
+
+    /**
+     * Everything stored about [principal]'s account in this module, for its export (GDPR Art. 15
+     * and 20): the account, every device session (revoked ones too, while they are kept), and the
+     * invites it made. Password and token hashes are left out: they are derived from secrets and
+     * say nothing about the person.
+     */
+    public suspend fun exportData(principal: Principal): AccountExport = db.read { connection ->
+        val account = accountById(connection, principal.accountId) ?: throw unauthorized(AuthCodes.SESSION_REVOKED, "The account no longer exists.")
+        val devices = connection.queryList("SELECT * FROM sessions WHERE account_id = ? ORDER BY id", account.id.toString()) { row ->
+            val session = sessionRow(row)
+            ExportedDevice(
+                id = session.id.toString(),
+                name = session.name,
+                platform = session.platform,
+                createdAt = Instant.ofEpochMilli(session.createdAt).toString(),
+                lastSeenOn = session.lastSeenOn,
+                revokedAt = session.revokedAt?.let { Instant.ofEpochMilli(it).toString() },
+            )
+        }
+        val invites = connection.queryList(
+            "SELECT purpose, role, created_at, expires_at, used_at FROM invites WHERE created_by = ? ORDER BY created_at",
+            account.id.toString(),
+        ) { row ->
+            ExportedInvite(
+                role = row.getString("role"),
+                createdAt = Instant.ofEpochMilli(row.getLong("created_at")).toString(),
+                expiresAt = Instant.ofEpochMilli(row.getLong("expires_at")).toString(),
+                usedAt = row.getLongOrNull("used_at")?.let { Instant.ofEpochMilli(it).toString() },
+            )
+        }
+        AccountExport(view(connection, account), devices, invites)
+    }
+
+    /**
+     * Deletes [accountId] inside the caller's transaction: its sessions, memberships and
+     * remembered tokens go with it (foreign keys), invites it made lose their author. The caller
+     * erases the account's data in other modules in the same transaction first.
+     */
+    public fun deleteAccount(connection: Connection, accountId: UUID) {
+        connection.update("DELETE FROM accounts WHERE id = ?", accountId.toString())
+    }
+
+    /**
+     * Removes what the retention rules no longer allow to keep (docs/PRIVACY.md, rule 7):
+     * sessions revoked or expired before [expiredBefore], invites expired or used before it, and
+     * remembered refresh tokens older than the refresh token's lifetime, which could not be used
+     * anyway. Returns how many rows went.
+     */
+    public suspend fun purgeExpired(expiredBefore: Instant): Int = db.write { connection ->
+        val cutoff = expiredBefore.toEpochMilli()
+        val usedBefore = clock.instant().minus(config.refreshTtl).toEpochMilli()
+        connection.update("DELETE FROM used_refresh_tokens WHERE used_at < ?", usedBefore) +
+            connection.update("DELETE FROM sessions WHERE revoked_at < ? OR refresh_expires_at < ?", cutoff, cutoff) +
+            connection.update("DELETE FROM invites WHERE expires_at < ? OR used_at < ?", cutoff, cutoff)
+    }
+
     // ---- administration ----
 
     /** Whether any account exists yet. */

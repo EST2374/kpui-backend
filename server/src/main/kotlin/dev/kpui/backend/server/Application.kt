@@ -6,6 +6,10 @@ import dev.kpui.backend.auth.install
 import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.privacy.Privacy
+import dev.kpui.backend.privacy.Retention
+import dev.kpui.backend.privacy.RetentionConfig
+import dev.kpui.backend.privacy.install
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
 import dev.kpui.backend.sync.SyncEngine
@@ -39,12 +43,20 @@ public class Services(
     public val collections: Collections = Collections(NotesCollections.all),
     /** How often the events stream sends a keep-alive comment. */
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
+    /** How long the server keeps what it no longer needs. */
+    retentionConfig: RetentionConfig = RetentionConfig(),
 ) {
     /** Accounts, device sessions and invites. */
     public val auth: Auth = Auth(db, clock, passwords)
 
     /** The sync engine over [collections]. */
     public val sync: SyncEngine = SyncEngine(db, collections, clock)
+
+    /** Export and erasure of accounts. */
+    public val privacy: Privacy = Privacy(db, auth, sync, clock)
+
+    /** The retention job; `main` starts it. */
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig)
 }
 
 /**
@@ -90,5 +102,6 @@ public fun Application.kpuiModule(services: Services) {
         healthRoutes(services.db)
         services.auth.install(this, services.trustForwardedHeaders)
         services.sync.install(this, services.auth, services.eventsHeartbeat)
+        services.privacy.install(this, services.auth, services.clock)
     }
 }

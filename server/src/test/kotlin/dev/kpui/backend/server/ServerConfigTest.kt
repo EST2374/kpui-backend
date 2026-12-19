@@ -4,6 +4,7 @@ import dev.kpui.backend.db.Dialect
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -46,6 +47,17 @@ class ServerConfigTest {
         assertEquals(3, config.db.maxPoolSize)
         assertEquals(Dialect.POSTGRESQL, config.db.dialect)
         assertEquals("kpui", config.db.user)
+    }
+
+    @Test
+    fun retentionDefaultsToThePrivacyPagesPeriodsAndCanBeChanged() {
+        val defaults = ServerConfig.load(CommandLine(), environment = emptyMap()).retention
+        assertEquals(Duration.ofDays(180), defaults.tombstones)
+        assertEquals(Duration.ofDays(30), defaults.mutationResults)
+        assertEquals(Duration.ofDays(30), defaults.expired)
+        val changed = ServerConfig.load(CommandLine(), environment = mapOf("KPUI_RETENTION_TOMBSTONES" to "90d", "KPUI_RETENTION_EXPIRED" to "7d")).retention
+        assertEquals(Duration.ofDays(90), changed.tombstones)
+        assertEquals(Duration.ofDays(7), changed.expired)
     }
 
     @Test

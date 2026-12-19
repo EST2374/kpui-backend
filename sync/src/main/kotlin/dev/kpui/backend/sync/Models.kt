@@ -114,3 +114,7 @@ public data class PushResponse(val results: List<MutationResult>)
 /** `ChangeEvent`: a space changed; its sequence is now [seq]. */
 @Serializable
 public data class ChangeEvent(val spaceId: String, val seq: Long)
+
+/** A remembered result of a device's mutation, as the export lists it. */
+@Serializable
+public data class RememberedResult(val deviceId: String, val createdAt: String, val result: MutationResult)

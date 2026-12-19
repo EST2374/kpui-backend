@@ -288,6 +288,57 @@ public class SyncEngine(
             storage.decodeFromString(MutationResult.serializer(), it.getString(1))
         }
 
+    // ---- export and erasure ----
+
+    /** Every space [accountId] belongs to, with its role, for the export. */
+    public suspend fun spacesOf(accountId: UUID): List<SpaceView> = db.read { connection ->
+        connection.queryList(
+            "SELECT s.id, s.kind, s.name, m.role FROM spaces s JOIN space_members m ON m.space_id = s.id WHERE m.account_id = ? ORDER BY s.id",
+            accountId.toString(),
+        ) { SpaceView(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+    }
+
+    /**
+     * Hands every entity of [spaceId] to [each], tombstones included, in revision order and in
+     * pages, so that an export of a large space never holds it in memory at once.
+     */
+    public suspend fun forEachEntity(spaceId: String, each: (Entity) -> Unit) {
+        var after = 0L
+        while (true) {
+            val page = db.read { connection ->
+                connection.queryList("SELECT * FROM entities WHERE space_id = ? AND rev > ? ORDER BY rev LIMIT ?", spaceId, after, EXPORT_PAGE) { entityRow(it) }
+            }
+            page.forEach(each)
+            if (page.size < EXPORT_PAGE) return
+            after = page.last().rev
+        }
+    }
+
+    /** The mutation results remembered for the devices of [accountId], for the export. */
+    public suspend fun mutationResultsOf(accountId: UUID): List<RememberedResult> = db.read { connection ->
+        connection.queryList(
+            """SELECT r.session_id, r.created_at, r.result FROM mutation_results r JOIN sessions s ON s.id = r.session_id
+               WHERE s.account_id = ? ORDER BY r.created_at""",
+            accountId.toString(),
+        ) { RememberedResult(it.getString(1), Instant.ofEpochMilli(it.getLong(2)).toString(), storage.decodeFromString(MutationResult.serializer(), it.getString(3))) }
+    }
+
+    /**
+     * Inside the caller's transaction, deletes the spaces whose only member is [accountId], with
+     * all their entities and without tombstones (GDPR Art. 17); returns their ids. Spaces shared
+     * with others (B7) stay, and only the membership goes with the account.
+     */
+    public fun eraseSpacesOf(connection: Connection, accountId: UUID): List<String> {
+        val alone = connection.queryList(
+            """SELECT m.space_id FROM space_members m WHERE m.account_id = ?
+               AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)""",
+            accountId.toString(), accountId.toString(),
+        ) { it.getString(1) }
+        // Entities and memberships go with their space (ON DELETE CASCADE).
+        alone.forEach { connection.update("DELETE FROM spaces WHERE id = ?", it) }
+        return alone
+    }
+
     // ---- retention ----
 
     /**
@@ -354,6 +405,8 @@ public class SyncEngine(
     )
 
     public companion object {
+        private const val EXPORT_PAGE = 500
+
         /** The most mutations one push may carry (`PushRequest.mutations`). */
         public const val MAX_MUTATIONS: Int = 500
 

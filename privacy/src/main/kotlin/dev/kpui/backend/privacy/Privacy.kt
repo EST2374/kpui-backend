@@ -1,0 +1,109 @@
+package dev.kpui.backend.privacy
+
+import dev.kpui.backend.auth.AccountExport
+import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.AuthCodes
+import dev.kpui.backend.auth.Principal
+import dev.kpui.backend.core.Problem
+import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.db.Database
+import dev.kpui.backend.sync.Entity
+import dev.kpui.backend.sync.RememberedResult
+import dev.kpui.backend.sync.SpaceView
+import dev.kpui.backend.sync.SyncEngine
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+import java.io.OutputStream
+import java.time.Clock
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * The rights of the data subject (docs/PRIVACY.md, rule 6): the export of everything stored for
+ * an account (GDPR Art. 15 and 20) and its erasure (Art. 17). Every module that stores data
+ * about an account adds it to both here, in the pull request that adds the data.
+ */
+public class Privacy(
+    private val db: Database,
+    private val auth: Auth,
+    private val sync: SyncEngine,
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    /**
+     * Writes the export of [principal]'s account to [out] as a ZIP: `account.json` (the account,
+     * its devices, the invites it made), `spaces.json`, one `entities/<space id>.json` per space
+     * with every entity in it (tombstones included), `mutation-results.json`, and a README.
+     */
+    public suspend fun export(principal: Principal, out: OutputStream) {
+        val zip = ZipOutputStream(out)
+        zip.entry("README.txt") { it.write(README.format(clock.instant().toString()).toByteArray()) }
+        val account = auth.exportData(principal)
+        zip.entry("account.json") { it.write(json.encodeToString(AccountExport.serializer(), account).toByteArray()) }
+        val spaces = sync.spacesOf(principal.accountId)
+        zip.entry("spaces.json") { it.write(json.encodeToString(ListSerializer(SpaceView.serializer()), spaces).toByteArray()) }
+        for (space in spaces) {
+            // Written as a JSON array entity by entity, so that a large space is never in memory whole.
+            zip.putNextEntry(ZipEntry("entities/${space.id}.json"))
+            zip.write("[".toByteArray())
+            var first = true
+            sync.forEachEntity(space.id) { entity ->
+                if (!first) zip.write(",\n".toByteArray())
+                first = false
+                zip.write(json.encodeToString(Entity.serializer(), entity).toByteArray())
+            }
+            zip.write("]\n".toByteArray())
+            zip.closeEntry()
+        }
+        val results = sync.mutationResultsOf(principal.accountId)
+        zip.entry("mutation-results.json") { it.write(json.encodeToString(ListSerializer(RememberedResult.serializer()), results).toByteArray()) }
+        zip.finish()
+        zip.flush()
+    }
+
+    /**
+     * Erases [principal]'s account after checking its [password] again: the spaces where it was
+     * the only member with all their entities, the account, its sessions and memberships, at
+     * once and without tombstones. Its devices are signed out by that.
+     */
+    public suspend fun erase(principal: Principal, password: String) {
+        if (!auth.checkPassword(principal, password)) {
+            throw ProblemException(Problem(title = "Wrong password", status = 403, code = AuthCodes.PASSWORD_MISMATCH, detail = "The password does not match the account."))
+        }
+        db.write { connection ->
+            sync.eraseSpacesOf(connection, principal.accountId)
+            auth.deleteAccount(connection, principal.accountId)
+        }
+    }
+
+    private inline fun ZipOutputStream.entry(name: String, write: (ZipOutputStream) -> Unit) {
+        putNextEntry(ZipEntry(name))
+        write(this)
+        closeEntry()
+    }
+
+    private companion object {
+        @OptIn(ExperimentalSerializationApi::class)
+        val json = Json {
+            namingStrategy = JsonNamingStrategy.SnakeCase
+            explicitNulls = false
+            prettyPrint = true
+        }
+
+        val README = """
+            Everything kpui-backend stores for your account, exported at %s.
+
+            account.json           your account, your devices (signed-out ones too, while the server
+                                   keeps them) and the invites you made
+            spaces.json            the spaces you belong to
+            entities/<space>.json  every item in each space as the apps sync it: notes, tasks and
+                                   more, with deleted items as tombstones ("deleted": true)
+            mutation-results.json  the answers the server remembers to your devices' recent changes,
+                                   so that a change sent twice is applied once
+
+            Not included: your password and your devices' tokens. The server keeps only hashes of
+            them, which are useless outside it.
+        """.trimIndent() + "\n"
+    }
+}

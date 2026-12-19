@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":auth"))
     implementation(project(":sync"))
     implementation(project(":notes"))
+    implementation(project(":privacy"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

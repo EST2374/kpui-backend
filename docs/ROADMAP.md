@@ -15,7 +15,7 @@ keeps the app's side.
 - [x] B2 The sync engine · Depends on: B1
 - [x] B3 Notes and tasks as collections · Depends on: B2
 - [ ] B4 The first slice in kpui: notes and tasks sync · Depends on: B3 (work in kpui)
-- [ ] B5 Operations and privacy baseline · Depends on: B2 · Mirrors: kpui#219 (server side), kpui#269 (server side)
+- [x] B5 Operations and privacy baseline · Depends on: B2 · Mirrors: kpui#219 (server side), kpui#269 (server side)
 
 ### Phase 2: files, photos, push, sharing, chat
 

@@ -5,6 +5,10 @@ import dev.kpui.backend.db.ServerState
 import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -33,10 +37,10 @@ public fun main(args: Array<String>) {
     val db = Database.connect(config.db)
     migrateWhenReachable(db, log)
     runBlocking { ServerState.epoch(db) }
-    val services = Services(db, trustForwardedHeaders = config.trustForwardedHeaders)
+    val services = Services(db, trustForwardedHeaders = config.trustForwardedHeaders, retentionConfig = config.retention)
 
     commandLine.admin?.let { command ->
-        val code = runBlocking { AdminCommand.run(services.auth, command, System.`in`.bufferedReader(), System.out, System.err) }
+        val code = runBlocking { AdminCommand.run(services, command, System.`in`.bufferedReader(), System.out, System.err) }
         db.close()
         exitProcess(code)
     }
@@ -56,7 +60,12 @@ public fun main(args: Array<String>) {
     val server = embeddedServer(Netty, port = config.port, host = config.host) {
         kpuiModule(services)
     }
-    server.monitor.subscribe(ApplicationStopped) { db.close() }
+    val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    services.retention.start(jobs)
+    server.monitor.subscribe(ApplicationStopped) {
+        jobs.cancel()
+        db.close()
+    }
     log.atInfo()
         .addKeyValue("host", config.host)
         .addKeyValue("port", config.port)

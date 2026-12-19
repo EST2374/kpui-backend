@@ -37,18 +37,47 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    phase 2 (B12) so that content is not readable on the server.
 6. **Rights of the data subject.**
    - Access and portability (Art. 15, 20): `POST /api/v1/account/export` returns everything
-     stored for the account in JSON and the original files (B5).
-   - Rectification (Art. 16): every item can be edited from the apps.
-   - Erasure (Art. 17): `DELETE /api/v1/account` deletes the account, its spaces' entities
-     where it was the only member, its blobs and its sessions at once, not as tombstones.
-     Backups age out within their retention (30 days by default); the privacy policy says so.
-   - Every new kind of data is covered by export and erasure in the pull request that adds it.
+     stored for the account as a ZIP of JSON files (the original files join it with B6). The
+     export is limited to one a minute per device, since it reads every item.
+   - Rectification (Art. 16): every item can be edited from the apps; the display name and the
+     device names through the account routes.
+   - Erasure (Art. 17): `DELETE /api/v1/account`, with the password again, deletes the account,
+     the spaces where it was the only member with all their entities, its sessions, its
+     memberships and its remembered mutation results at once, in one transaction, not as
+     tombstones. Its devices are signed out by it. Invites it made stay usable until they
+     expire but no longer name it. Backups age out within their retention (30 days by
+     default); the privacy policy says so.
+   - Every new kind of data is covered by export and erasure in the pull request that adds it:
+     `privacy/Privacy.kt` is the one place both are put together, and `PrivacyTest` checks
+     that nothing of an erased account is left in the tables that held it.
 7. **Retention.** Tombstones 180 days, remembered mutation results 30 days, expired sessions and
-   invites 30 days after expiry, logs 14 days, backups 30 days. All configurable, all enforced
-   by jobs, all listed in the privacy policy template.
+   invites 30 days after expiry, logs 14 days, backups 30 days. The first three are settings
+   (`kpui.retention`, `KPUI_RETENTION_*`) enforced by a job in the server that runs at start
+   and then daily (`privacy/Retention.kt`); logs and backups are kept by the host, and the
+   deployment guide shows how to keep them to 14 and 30 days.
 8. **Location of data.** The deployment guide recommends hosting in the EU (or a country with
    an adequacy decision) and object storage in the same region; the hosted server (B16) runs
    at Hetzner in Germany.
+
+## What is stored, and for how long
+
+What exists today (B1 to B3, B5). Every row is in the export, and every row of an erased account
+is deleted.
+
+| Data | What it holds | Kept |
+| --- | --- | --- |
+| Account (`accounts`) | id, username, display name, Argon2id password hash, role, creation time | until erasure |
+| Device sessions (`sessions`) | the name and platform the device gave, creation time, the day last seen, SHA-256 hashes of its tokens, expiry and sign-out times | until 30 days after sign-out or expiry |
+| Used refresh tokens (`used_refresh_tokens`) | SHA-256 hashes, to detect a stolen token used twice | as long as a refresh token is valid (90 days) |
+| Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
+| Spaces and memberships | id, kind, name, creation time; who is a member with which role | until erasure of the last member |
+| Entities (`entities`) | the items of the apps (notes, tasks, folders, lists), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
+| Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
+| Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
+| Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
+
+The database's `server_state` holds the installation's epoch and no personal data. The setup
+token of the first start is printed to the log once and stored only as a hash, like invites.
 
 ## What the server can see
 

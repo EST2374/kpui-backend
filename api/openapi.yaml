@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.1.4
+  version: 0.1.5
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -186,7 +186,8 @@ paths:
       description: |
         Deletes the account, its personal space, the entities and blobs of spaces where it was
         the only member, and all its sessions, at once and without tombstones. Requires the
-        password again.
+        password again: a wrong one is a 403 with `auth.password_mismatch` and counts as a
+        failed sign-in of the account (429 after a few).
       requestBody:
         required: true
         content:
@@ -196,16 +197,23 @@ paths:
       responses:
         "204":
           description: Erased.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/account/export:
     post:
       operationId: exportAccount
       tags: [account]
       summary: Export everything stored for the account (GDPR Art. 15 and 20).
-      description: A ZIP with the account, its devices and every entity of its spaces as JSON, plus the original blobs.
+      description: |
+        A ZIP with the account, its devices and every entity of its spaces as JSON, plus the
+        original blobs (from roadmap B6); a README in it lists the files. Three exports at
+        once, then one a minute per device (429 beyond).
       responses:
         "200":
           description: The export.

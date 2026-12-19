@@ -5,6 +5,14 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B3: the collections `notes`, `note_folders`, `tasks` and `task_lists` (module `notes`), their
+  payloads checked as the contract's schemas say (tests compare both on samples), 1 MiB per
+  note or task and 16 KiB per folder or list; `checkPayload { }` for the checks of later
+  collections.
+- Contract 0.1.4: the merge rules of the four collections written out for the client (the
+  format of `FieldClock` values, the conflict copy of a note, checklist items by id, deletion
+  over an edit) and their size limits.
+
 - B2: the sync engine (module `sync`): spaces, entities, push with optimistic concurrency and
   idempotent retries (results remembered per device), pull by an opaque token in sequence
   order with paging across spaces, tombstones, their purge and the resets it causes, resets

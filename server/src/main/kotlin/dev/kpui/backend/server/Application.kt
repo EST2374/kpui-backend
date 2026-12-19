@@ -5,6 +5,7 @@ import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.auth.install
 import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
 import dev.kpui.backend.sync.SyncEngine
@@ -35,7 +36,7 @@ public class Services(
     /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
     public val trustForwardedHeaders: Boolean = false,
     /** The collections of the feature modules. */
-    public val collections: Collections = Collections(),
+    public val collections: Collections = Collections(NotesCollections.all),
     /** How often the events stream sends a keep-alive comment. */
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
 ) {

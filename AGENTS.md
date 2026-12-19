@@ -8,9 +8,10 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 to B2 have landed: the build, the server with `/healthz` and `/readyz`, the
-test fixtures, the image, accounts, device sessions and invites, and the sync engine. The other
-operations come with B3 onwards (`docs/ROADMAP.md`); the ones not served yet are listed in
+**Status:** B0 to B3 have landed: the build, the server with `/healthz` and `/readyz`, the
+test fixtures, the image, accounts, device sessions and invites, the sync engine, and the notes
+and tasks collections. Next are B4 (the first slice, in kpui) and B5 (export, erasure,
+retention, backups; `docs/ROADMAP.md`); the operations not served yet are listed in
 `api/not-implemented.txt`.
 
 ## Commands
@@ -73,7 +74,9 @@ continue without a named item, take the first open one whose dependencies have l
 - **One sync engine.** Every type of user data that apps keep offline is a collection of the
   sync engine (`sync/`), not a set of CRUD routes of its own. A module defines its collections
   (name, payload schema, size limits) and the server-side work it does on them; it never
-  writes the `entities` table directly.
+  writes the `entities` table directly. Payload schemas are checked in Kotlin with
+  `checkPayload { }` (`sync/PayloadChecks.kt`), and the module's tests compare those checks with
+  the contract's schema on samples (`Contract.problemsWithSchema`, as `NotesCollectionsTest`).
 - **The server need not read content.** Payloads may be ciphertext (`payload_format: e2ee-v1`).
   Features that read content (search, thumbnails, EXIF) are optional and work only on
   plaintext payloads; nothing in sync, sharing, export or erasure depends on them.

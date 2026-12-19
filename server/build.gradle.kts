@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":db"))
     implementation(project(":auth"))
     implementation(project(":sync"))
+    implementation(project(":blobs"))
     implementation(project(":notes"))
     implementation(project(":privacy"))
     implementation(libs.ktor.server.core)

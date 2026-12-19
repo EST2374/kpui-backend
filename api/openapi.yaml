@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.1.5
+  version: 0.2.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,9 +15,9 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
 
-    Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks).
-    `api/not-implemented.txt` lists the operations the server does not serve yet; the
-    roadmap's items B1 to B5 implement them.
+    Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
+    B5). 0.2.x: phase 2, from blobs and their uploads (B6) on. `api/not-implemented.txt`
+    lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -37,6 +37,11 @@ tags:
     description: Containers of synced data and their members.
   - name: sync
     description: The generic offline-first sync engine every collection uses.
+  - name: blobs
+    description: |
+      The bytes of files and photos, named by their SHA-256 within a space, and their
+      resumable uploads. Entities refer to them in `blob_refs`; a blob nothing refers to is
+      deleted after a grace period (7 days by default).
 security:
   - bearer: []
 paths:
@@ -431,6 +436,240 @@ paths:
                 $ref: "#/components/schemas/ChangeEvent"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /api/v1/account/storage:
+    get:
+      operationId: getStorage
+      tags: [blobs]
+      summary: What the spaces the account owns hold, against its quota.
+      responses:
+        "200":
+          description: The account's storage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Storage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/spaces/{space_id}/uploads:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    post:
+      operationId: createUpload
+      tags: [blobs]
+      summary: Start uploading a blob, or learn that the space has it.
+      description: |
+        Announces a blob by its SHA-256 and size. 201: a new upload at offset 0; send the bytes
+        with `appendUpload`. 200: the space has the blob already (`complete`, no `id`, nothing
+        to send), or an upload of it is in progress (from this or another device; continue at
+        its `offset`). The size counts against the quota of the space's owner from now on.
+        Then push the entity that names the blob in `blob_refs`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadRequest"
+      responses:
+        "200":
+          description: The blob is stored already, or an upload of it is in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Upload"
+        "201":
+          description: A new upload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Upload"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "507":
+          $ref: "#/components/responses/InsufficientStorage"
+  /api/v1/uploads/{upload_id}:
+    parameters:
+      - name: upload_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    get:
+      operationId: getUpload
+      tags: [blobs]
+      summary: Where an upload stands.
+      description: |
+        After a lost connection: `offset` (also in the `Upload-Offset` header) is the number of
+        bytes the server has; continue from there.
+      responses:
+        "200":
+          description: The upload.
+          headers:
+            Upload-Offset:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Upload"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: appendUpload
+      tags: [blobs]
+      summary: Send the next chunk of an upload.
+      description: |
+        The body is the bytes from `Upload-Offset` on, at most 64 MiB per request, as in tus
+        1.0. A connection that breaks midway keeps what arrived: ask `getUpload` for the offset
+        and continue. With the last byte the server checks the SHA-256 and stores the blob
+        (`complete`); a mismatch discards the upload (422 `blobs.checksum_mismatch`). An offset
+        that is not where the upload stands is a 409 `blobs.offset_mismatch` whose
+        `Upload-Offset` header says where it is. Uploads that receive nothing for 24 hours are
+        dropped.
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema:
+              type: string
+              contentMediaType: application/octet-stream
+      responses:
+        "200":
+          description: The chunk was taken; the upload stands at `offset`.
+          headers:
+            Upload-Offset:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Upload"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The chunk does not start where the upload stands.
+          headers:
+            Upload-Offset:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+    delete:
+      operationId: cancelUpload
+      tags: [blobs]
+      summary: Cancel an upload and drop what it received.
+      responses:
+        "204":
+          description: Cancelled.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/spaces/{space_id}/blobs/{sha256}:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+      - name: sha256
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Sha256"
+    get:
+      operationId: downloadBlob
+      tags: [blobs]
+      summary: Download a blob, whole or a range of it.
+      description: |
+        One `Range` of bytes (`bytes=0-1023`, `bytes=1024-`, `bytes=-500`) answers 206 with
+        `Content-Range`; several ranges or a malformed header get the whole blob. The `ETag`
+        is the quoted SHA-256 and never changes, so `If-None-Match` answers 304 and clients may
+        cache for good.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The whole blob.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                contentMediaType: application/octet-stream
+        "206":
+          description: The requested range.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                contentMediaType: application/octet-stream
+        "304":
+          description: The client has the blob already.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "416":
+          description: The range starts beyond the blob; `Content-Range` says its size.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
 components:
   securitySchemes:
@@ -440,6 +679,12 @@ components:
       description: An opaque access token from login, register or refresh.
 
   parameters:
+    SpaceId:
+      name: space_id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Id"
     Cursor:
       name: cursor
       in: query
@@ -495,6 +740,18 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    UnprocessableContent:
+      description: The request is well-formed but cannot be done, for example a checksum mismatch.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InsufficientStorage:
+      description: The quota of the space's owner does not leave room for the blob.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     TooManyRequests:
       description: Rate limit reached; retry after the `Retry-After` header's seconds.
       headers:
@@ -515,6 +772,17 @@ components:
       type: string
       format: date-time
       description: RFC 3339, UTC.
+    Sha256:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+      description: The SHA-256 of a blob's bytes in lowercase hex; its name within a space.
+    BlobRefs:
+      type: array
+      maxItems: 100
+      uniqueItems: true
+      description: The blobs of the entity's space it refers to (a file's bytes, a photo and its thumbnails).
+      items:
+        $ref: "#/components/schemas/Sha256"
 
     Health:
       type: object
@@ -547,7 +815,9 @@ components:
             `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
             `auth.username_taken`, `auth.password_mismatch`, `rate_limited`, `not_found`,
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
-            `sync.unknown_collection`.
+            `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
+            `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
+            `blobs.range_not_satisfiable`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -783,6 +1053,8 @@ components:
           $ref: "#/components/schemas/Timestamp"
         updated_by_device:
           $ref: "#/components/schemas/Id"
+        blob_refs:
+          $ref: "#/components/schemas/BlobRefs"
     ChangeBatch:
       type: object
       required: [changes, token, has_more, reset]
@@ -834,6 +1106,14 @@ components:
           oneOf:
             - type: object
             - type: string
+        blob_refs:
+          allOf:
+            - $ref: "#/components/schemas/BlobRefs"
+          description: |
+            For `put`: the blobs the entity refers to from now on (none when absent). Upload
+            them first: a blob the space does not have rejects the mutation with
+            `sync.blob_missing`, which is not remembered, so the same mutation applies once
+            the upload is done.
     PushRequest:
       type: object
       required: [mutations]
@@ -1049,3 +1329,55 @@ components:
           maxLength: 64
         field_clock:
           $ref: "#/components/schemas/FieldClock"
+
+    UploadRequest:
+      type: object
+      required: [sha256, size]
+      properties:
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The blob's size in bytes; at most 4 GiB by default.
+    Upload:
+      type: object
+      required: [space_id, sha256, size, offset, complete]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        space_id:
+          $ref: "#/components/schemas/Id"
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+        offset:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The bytes the server has; the next chunk starts here.
+        complete:
+          type: boolean
+          description: The blob is stored; there is nothing (more) to send.
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+    Storage:
+      type: object
+      required: [used_bytes, pending_bytes]
+      properties:
+        used_bytes:
+          type: integer
+          format: int64
+          description: The blobs stored in the spaces the account owns.
+        pending_bytes:
+          type: integer
+          format: int64
+          description: The announced sizes of uploads in progress into those spaces.
+        quota_bytes:
+          type: integer
+          format: int64
+          description: What used and pending bytes together may reach; absent without a quota.

@@ -5,6 +5,22 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B6: blobs (module `blobs`): the bytes of files and photos, named by their SHA-256 within a
+  space, in a `BlobStore` on the file system or in S3 (its own Signature Version 4 client on
+  the JDK's HTTP client, tested against SeaweedFS); resumable uploads in the style of tus 1.0
+  with the hash checked at the end; downloads with one range, `ETag` and 304; `blob_refs` on
+  entities, counted in `entity_blobs`, with `sync.blob_missing` for blobs not uploaded yet;
+  deletion of blobs nothing refers to after 7 days and of uploads idle for 24 hours by the
+  retention job; a quota per account (off by default); blobs in the export and deleted on
+  erasure; `/readyz` asks the blob store too; `deploy/backup.sh` and `restore.sh` copy the
+  file store; `deploy/compose.s3.yaml` with SeaweedFS, run by the smoke test. Settings under
+  `kpui.blobs` and `KPUI_BLOBS_*`, `KPUI_S3_*`. The image's runtime gains `java.net.http`.
+  No new dependencies (Testcontainers' core module for the S3 tests was there already
+  through its PostgreSQL module).
+- Contract 0.2.0: the `blobs` tag (`createUpload`, `getUpload`, `appendUpload`,
+  `cancelUpload`, `downloadBlob`, `getStorage`), `blob_refs` on `Mutation` and `Entity`, and
+  the problem codes `sync.blob_missing` and `blobs.*`.
+
 - B5: export of an account as a ZIP of JSON (`POST /api/v1/account/export`, one a minute per
   device) and its erasure with the password (`DELETE /api/v1/account`: the account, its
   sessions, memberships, mutation results and the spaces only it was in, at once; guessing the

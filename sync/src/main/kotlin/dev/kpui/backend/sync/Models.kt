@@ -22,6 +22,12 @@ public object SyncCodes {
 
     /** The server does not know the collection. */
     public const val UNKNOWN_COLLECTION: String = "sync.unknown_collection"
+
+    /**
+     * A blob the mutation refers to is not (yet) stored in the space. Not remembered, so that
+     * the same mutation applies once the upload is done.
+     */
+    public const val BLOB_MISSING: String = "sync.blob_missing"
 }
 
 /** The payload formats (`PayloadFormat`). */
@@ -54,6 +60,8 @@ public data class Entity(
     val payload: JsonElement? = null,
     val updatedAt: String,
     val updatedByDevice: String? = null,
+    /** The blobs of the space the entity refers to, by SHA-256; absent when none. */
+    val blobRefs: List<String>? = null,
 )
 
 /** `ChangeBatch`: the answer of a pull. */
@@ -80,6 +88,8 @@ public data class Mutation(
     val payloadFormat: String? = null,
     val keyId: String? = null,
     val payload: JsonElement? = null,
+    /** The blobs of the space the entity refers to after a `put`; they must be uploaded first. */
+    val blobRefs: List<String>? = null,
 )
 
 /** `PushRequest`. */

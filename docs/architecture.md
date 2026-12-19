@@ -42,7 +42,7 @@ was chosen deliberately; it is the first thing to revisit if the server must run
 
 ```
 server ──► notes, files, photos, pim, push, privacy   (feature modules: never depend on each other)
-             └──► sync, blobs, auth ──► db, core
+             └──► blobs ──► sync ──► auth ──► db, core
 ```
 
 - `core`: ids and problem details; pagination comes with the first list (B1). Configuration
@@ -51,7 +51,11 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
 - `db`: the data source per dialect, the migrations, transactions. SQLite runs in WAL mode with
   one writer connection and a pool of readers.
 - `auth`: accounts, device sessions, tokens, invites, rate limits.
-- `sync`: spaces, entities, push and pull, tombstones, the change feed and its events.
+- `sync`: spaces, entities, push and pull, tombstones, the change feed and its events, and the
+  references from entities to blobs (`entity_blobs`), through the `BlobLinks` interface that
+  `blobs` implements.
+- `blobs`: the `BlobStore` (file system or S3), uploads, downloads, quotas, and what happens to
+  blobs nothing refers to.
 - Feature modules define collections and their own server-side work (thumbnails, reminders as
   push, DAV) on top of `sync` and `blobs`.
 - `server`: reads the configuration, runs the migrations, installs the modules' routes, serves
@@ -111,8 +115,8 @@ One engine for every kind of data the apps keep offline. A module only defines a
   (a family's shopping list, a shared album) come in phase 2. Access is decided per space.
 - An **entity** is one item of a collection in a space: `id` (UUIDv7, made by the client, so
   it can be created offline), `collection`, `rev`, `deleted`, `payload`, `payload_format`
-  (`json` or `e2ee-v1`), `key_id` (for encrypted payloads), `updated_at` and the device that
-  changed it last.
+  (`json` or `e2ee-v1`), `key_id` (for encrypted payloads), `updated_at`, the device that
+  changed it last, and `blob_refs`: the blobs of its space it refers to (see "Blobs").
 - Every space has a **sequence**: a counter that grows by one with every change in it. A
   change stores the new value as the entity's `seq`, and the entity's `rev` is that same
   number. So `rev` says which version an entity is, and `seq` orders all changes of a space.
@@ -143,7 +147,7 @@ One engine for every kind of data the apps keep offline. A module only defines a
 ### Pushing changes
 
 `POST /api/v1/sync/push` with a list of mutations, each `{mutation_id, space_id, collection,
-id, op: put|delete, base_rev, payload, payload_format, key_id}`.
+id, op: put|delete, base_rev, payload, payload_format, key_id, blob_refs}`.
 
 - Mutations are applied in order, each atomically on its own; the answer has one result per
   mutation: `applied` (with the new `rev`), `conflict` (with the entity as the server has it),
@@ -212,16 +216,34 @@ that is stated in the privacy page.
 
 ## Blobs, files and photos (phase 2)
 
-- Bytes live in the `BlobStore`, addressed by SHA-256 within a space. Deduplication stays
-  within a space, because deduplicating across accounts would tell one user whether another
-  has a file. Encrypted blobs use a keyed hash (HMAC with the space's key) for the same
-  purpose.
-- Uploads are resumable in the style of tus 1.0 (create, `PATCH` at an offset, `HEAD` for the
-  offset, checksum at the end); downloads support ranges.
-- Files and photos are collections whose payloads reference blobs. Thumbnails are blobs too:
+- Bytes live in the `BlobStore` (`blobs/`): files under the data directory, or an S3 bucket
+  (Hetzner Object Storage, Garage, SeaweedFS, AWS), spoken to with the JDK's HTTP client and
+  Signature Version 4 rather than an SDK. The database knows which blobs exist (`blobs`); the
+  store only holds bytes.
+- A blob is named by the SHA-256 of its stored bytes, which the server checks when the upload
+  ends. Deduplication stays within a space, because deduplicating across accounts would tell
+  one user whether another has a file. An encrypted blob is named by the hash of its
+  ciphertext; with deterministic encryption under the space's key (B12) the same file still
+  gives the same name within the space and nothing outside it.
+- Uploads are resumable in the style of tus 1.0: `POST .../uploads` announces hash and size
+  (and answers "complete" if the space has the blob), `PATCH` appends at `Upload-Offset` (64
+  MiB at most per request), `GET` tells the offset after a lost connection, and the last byte
+  triggers the hash check. Bytes in progress are a file whose length is the offset, so a chunk
+  cut off midway keeps what arrived. Downloads support one range and are cached forever by
+  their `ETag`, the hash.
+- Entities refer to blobs in `blob_refs`, outside the payload, so the server knows references
+  even when it cannot read payloads. A push naming a blob the space does not have is rejected
+  with `sync.blob_missing` and not remembered: the client uploads first, or retries the same
+  mutation after the upload. The engine keeps the references in `entity_blobs` within the
+  push's transaction; a foreign key from there to `blobs` makes a push that races the deletion
+  of its blob fail instead of pointing at nothing.
+- A blob nothing refers to (a fresh upload, or the last reference gone) is deleted by the
+  retention job after a grace period (7 days), so that a device can push the entity after the
+  upload and an undone deletion keeps the file. Uploads idle for 24 hours are dropped.
+- Quotas count the blobs and the announced uploads of the spaces an account owns.
+- Files and photos are collections whose entities refer to blobs. Thumbnails are blobs too:
   made by the phone (which can decode what its camera writes) and uploaded, or made by the
   server for plaintext uploads from elsewhere.
-- Deleting the last entity that references a blob deletes the blob after a grace period.
 
 ## Contacts and calendar (phase 3)
 

@@ -40,6 +40,8 @@ public class SyncEngine(
     private val db: Database,
     private val collections: Collections,
     private val clock: Clock = Clock.systemUTC(),
+    /** The blob module's side of `blob_refs`; without one, no mutation may refer to a blob. */
+    private val blobLinks: BlobLinks = BlobLinks.None,
 ) {
     private val changes = MutableSharedFlow<ChangeEvent>(extraBufferCapacity = 1024)
 
@@ -177,7 +179,8 @@ public class SyncEngine(
                 }
             }
             // Conflicts are not remembered: a retry should see the server's version as it is then.
-            if (outcome.status != MutationResult.CONFLICT) {
+            // Nor are missing blobs: the same mutation applies once the upload is done.
+            if (outcome.status != MutationResult.CONFLICT && outcome.problem?.code != SyncCodes.BLOB_MISSING) {
                 connection.update(
                     "INSERT INTO mutation_results (session_id, mutation_id, result, created_at) VALUES (?, ?, ?, ?)",
                     session, mutation.mutationId, storage.encodeToString(MutationResult.serializer(), outcome), clock.millis(),
@@ -211,6 +214,21 @@ public class SyncEngine(
         }
         if (conflict) return MutationResult(mutation.mutationId, MutationResult.CONFLICT, current = current) to null
 
+        val refs = if (delete) emptyList() else mutation.blobRefs.orEmpty()
+        if (refs.isNotEmpty()) {
+            val missing = blobLinks.missing(connection, mutation.spaceId, refs)
+            if (missing.isNotEmpty()) {
+                val problem = Problem(
+                    title = "Blob missing",
+                    status = 422,
+                    code = SyncCodes.BLOB_MISSING,
+                    detail = "Upload the blobs first; the same mutation applies afterwards.",
+                    errors = refs.mapIndexedNotNull { i, hash -> if (hash in missing) FieldError("blob_refs[$i]", "is not stored in the space") else null },
+                )
+                return MutationResult(mutation.mutationId, MutationResult.REJECTED, problem = problem) to null
+            }
+        }
+
         connection.update("UPDATE spaces SET seq = seq + 1 WHERE id = ?", mutation.spaceId)
         val seq = connection.queryOne("SELECT seq FROM spaces WHERE id = ?", mutation.spaceId) { it.getLong(1) } ?: error("a space without a row")
         val format = if (delete) null else mutation.payloadFormat ?: PayloadFormats.JSON
@@ -218,20 +236,32 @@ public class SyncEngine(
         val payload = if (delete) null else payloadText
         val now = clock.millis()
         val device = principal.sessionId.toString()
+        val refsText = refs.takeIf { it.isNotEmpty() }?.joinToString(" ")
         if (current == null) {
             connection.update(
-                """INSERT INTO entities (space_id, id, collection, rev, deleted, payload_format, key_id, payload, updated_at, updated_by_device)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                mutation.spaceId, mutation.id, mutation.collection, seq, delete, format, keyId, payload, now, device,
+                """INSERT INTO entities (space_id, id, collection, rev, deleted, payload_format, key_id, payload, updated_at, updated_by_device, blob_refs)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                mutation.spaceId, mutation.id, mutation.collection, seq, delete, format, keyId, payload, now, device, refsText,
             )
         } else {
             connection.update(
-                """UPDATE entities SET rev = ?, deleted = ?, payload_format = ?, key_id = ?, payload = ?, updated_at = ?, updated_by_device = ?
+                """UPDATE entities SET rev = ?, deleted = ?, payload_format = ?, key_id = ?, payload = ?, updated_at = ?, updated_by_device = ?, blob_refs = ?
                    WHERE space_id = ? AND id = ?""",
-                seq, delete, format, keyId, payload, now, device, mutation.spaceId, mutation.id,
+                seq, delete, format, keyId, payload, now, device, refsText, mutation.spaceId, mutation.id,
             )
         }
+        relink(connection, mutation.spaceId, mutation.id, current?.blobRefs.orEmpty(), refs, now)
         return applied(mutation, seq) to seq
+    }
+
+    /** Moves the references of an entity from [before] to [after], and tells the blob module. */
+    private fun relink(connection: Connection, spaceId: String, entityId: String, before: List<String>, after: List<String>, now: Long) {
+        val added = after.toSet() - before.toSet()
+        val removed = before.toSet() - after.toSet()
+        for (hash in removed) connection.update("DELETE FROM entity_blobs WHERE space_id = ? AND entity_id = ? AND hash = ?", spaceId, entityId, hash)
+        for (hash in added) connection.update("INSERT INTO entity_blobs (space_id, entity_id, hash) VALUES (?, ?, ?)", spaceId, entityId, hash)
+        if (added.isNotEmpty()) blobLinks.linked(connection, spaceId, added)
+        if (removed.isNotEmpty()) blobLinks.unlinked(connection, spaceId, removed, now)
     }
 
     /** Why the payload of [mutation] cannot be stored, or null if it can. */
@@ -273,6 +303,11 @@ public class SyncEngine(
             if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
             if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
             if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
+            m.blobRefs?.let { refs ->
+                if (refs.size > MAX_BLOB_REFS) errors += FieldError("$at.blob_refs", "must have at most $MAX_BLOB_REFS items")
+                if (refs.toSet().size != refs.size) errors += FieldError("$at.blob_refs", "must not repeat a blob")
+                refs.forEachIndexed { i, hash -> if (!SHA256.matches(hash)) errors += FieldError("$at.blob_refs[$i]", "must be a SHA-256 in lowercase hex") }
+            }
             val base = m.baseRev
             val baseOk = base == null || base is JsonNull ||
                 (base is JsonPrimitive && base.isString && base.content == "*") ||
@@ -387,6 +422,7 @@ public class SyncEngine(
             payload = text?.let { Json.parseToJsonElement(it) },
             updatedAt = Instant.ofEpochMilli(row.getLong("updated_at")).toString(),
             updatedByDevice = row.getString("updated_by_device"),
+            blobRefs = row.getString("blob_refs")?.split(' '),
         )
     }
 
@@ -409,6 +445,12 @@ public class SyncEngine(
 
         /** The most mutations one push may carry (`PushRequest.mutations`). */
         public const val MAX_MUTATIONS: Int = 500
+
+        /** The most blobs one entity may refer to (`Mutation.blob_refs`). */
+        public const val MAX_BLOB_REFS: Int = 100
+
+        /** A blob's name: the SHA-256 of its bytes in lowercase hex. */
+        public val SHA256: Regex = Regex("^[0-9a-f]{64}$")
 
         /** How long tombstones are kept by default (docs/PRIVACY.md, "Retention"). */
         public val TOMBSTONE_RETENTION: Duration = Duration.ofDays(180)

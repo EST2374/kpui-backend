@@ -4,6 +4,10 @@ import dev.kpui.backend.auth.AccountExport
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.Principal
+import dev.kpui.backend.blobs.BlobInfo
+import dev.kpui.backend.blobs.Blobs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.Database
@@ -30,11 +34,14 @@ public class Privacy(
     private val auth: Auth,
     private val sync: SyncEngine,
     private val clock: Clock = Clock.systemUTC(),
+    /** The blobs of the account's spaces; null without a blob store. */
+    private val blobs: Blobs? = null,
 ) {
     /**
      * Writes the export of [principal]'s account to [out] as a ZIP: `account.json` (the account,
      * its devices, the invites it made), `spaces.json`, one `entities/<space id>.json` per space
-     * with every entity in it (tombstones included), `mutation-results.json`, and a README.
+     * with every entity in it (tombstones included) and its blobs under `blobs/`,
+     * `mutation-results.json`, and a README.
      */
     public suspend fun export(principal: Principal, out: OutputStream) {
         val zip = ZipOutputStream(out)
@@ -55,6 +62,7 @@ public class Privacy(
             }
             zip.write("]\n".toByteArray())
             zip.closeEntry()
+            exportBlobs(space.id, zip)
         }
         val results = sync.mutationResultsOf(principal.accountId)
         zip.entry("mutation-results.json") { it.write(json.encodeToString(ListSerializer(RememberedResult.serializer()), results).toByteArray()) }
@@ -71,9 +79,23 @@ public class Privacy(
         if (!auth.checkPassword(principal, password)) {
             throw ProblemException(Problem(title = "Wrong password", status = 403, code = AuthCodes.PASSWORD_MISMATCH, detail = "The password does not match the account."))
         }
-        db.write { connection ->
-            sync.eraseSpacesOf(connection, principal.accountId)
-            auth.deleteAccount(connection, principal.accountId)
+        val erased = db.write { connection ->
+            sync.eraseSpacesOf(connection, principal.accountId).also {
+                auth.deleteAccount(connection, principal.accountId)
+            }
+        }
+        // The bytes are outside the database, so they go once its rows are gone for good.
+        blobs?.forgetSpaces(erased)
+    }
+
+    /** `blobs/<space>.json` (what the space holds) and every blob's bytes as `blobs/<space>/<sha256>`. */
+    private suspend fun exportBlobs(spaceId: String, zip: ZipOutputStream) {
+        val list = blobs?.blobsOf(spaceId)?.takeIf { it.isNotEmpty() } ?: return
+        zip.entry("blobs/$spaceId.json") { it.write(json.encodeToString(ListSerializer(BlobInfo.serializer()), list).toByteArray()) }
+        for (blob in list) {
+            zip.putNextEntry(ZipEntry("blobs/$spaceId/${blob.sha256}"))
+            blobs.open(spaceId, blob.sha256, 0, blob.size).use { input -> withContext(Dispatchers.IO) { input.copyTo(zip) } }
+            zip.closeEntry()
         }
     }
 
@@ -101,6 +123,9 @@ public class Privacy(
                                    more, with deleted items as tombstones ("deleted": true)
             mutation-results.json  the answers the server remembers to your devices' recent changes,
                                    so that a change sent twice is applied once
+            blobs/<space>.json     the files and photos stored in each space, by SHA-256 and size
+            blobs/<space>/<sha256> each of them, byte for byte as uploaded (encrypted ones stay
+                                   encrypted); the items in entities/ name them in "blob_refs"
 
             Not included: your password and your devices' tokens. The server keeps only hashes of
             them, which are useless outside it.

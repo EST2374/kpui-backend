@@ -3,6 +3,15 @@ package dev.kpui.backend.server
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.auth.install
+import dev.kpui.backend.blobs.BlobStore
+import dev.kpui.backend.blobs.Blobs
+import dev.kpui.backend.blobs.BlobsConfig
+import dev.kpui.backend.blobs.FileBlobStore
+import dev.kpui.backend.blobs.UPLOADS_PATH
+import dev.kpui.backend.blobs.UPLOAD_CHUNK_LIMIT
+import dev.kpui.backend.blobs.install
+import java.nio.file.Files
+import java.nio.file.Path
 import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.notes.NotesCollections
@@ -45,18 +54,27 @@ public class Services(
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
     /** How long the server keeps what it no longer needs. */
     retentionConfig: RetentionConfig = RetentionConfig(),
+    /** Where the bytes of blobs are kept; tests get a temporary directory. */
+    blobStore: BlobStore = FileBlobStore(Files.createTempDirectory("kpui-blobs")),
+    /** Where uploads in progress are written (the data directory's `uploads`). */
+    uploadsDir: Path = Files.createTempDirectory("kpui-uploads"),
+    /** The limits of blobs: size, quota, how long an idle upload is kept. */
+    blobsConfig: BlobsConfig = BlobsConfig(),
 ) {
     /** Accounts, device sessions and invites. */
     public val auth: Auth = Auth(db, clock, passwords)
 
-    /** The sync engine over [collections]. */
-    public val sync: SyncEngine = SyncEngine(db, collections, clock)
+    /** Blobs and their uploads. */
+    public val blobs: Blobs = Blobs(db, blobStore, uploadsDir, clock, blobsConfig)
+
+    /** The sync engine over [collections], with references to [blobs]. */
+    public val sync: SyncEngine = SyncEngine(db, collections, clock, blobs)
 
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock)
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs)
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig)
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs)
 }
 
 /**
@@ -94,14 +112,22 @@ public fun Application.kpuiModule(services: Services) {
     install(RequestLogging)
     installProblems()
     install(RequestBodyLimit) {
-        bodyLimit { call -> if (call.request.path() == "/api/v1/sync/push") PUSH_BODY_LIMIT else DEFAULT_BODY_LIMIT }
+        bodyLimit { call ->
+            val path = call.request.path()
+            when {
+                path == "/api/v1/sync/push" -> PUSH_BODY_LIMIT
+                path.startsWith(UPLOADS_PATH) -> UPLOAD_CHUNK_LIMIT
+                else -> DEFAULT_BODY_LIMIT
+            }
+        }
     }
     install(SSE)
 
     routing {
-        healthRoutes(services.db)
+        healthRoutes(services.db, services.blobs)
         services.auth.install(this, services.trustForwardedHeaders)
         services.sync.install(this, services.auth, services.eventsHeartbeat)
+        services.blobs.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)
     }
 }

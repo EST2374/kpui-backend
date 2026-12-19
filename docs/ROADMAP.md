@@ -19,7 +19,7 @@ keeps the app's side.
 
 ### Phase 2: files, photos, push, sharing, chat
 
-- [ ] B6 Blob storage and resumable uploads · Depends on: B2
+- [x] B6 Blob storage and resumable uploads · Depends on: B2
 - [ ] B7 Shared spaces for a family · Depends on: B2
 - [ ] B8 Files (Drive) · Depends on: B6
 - [ ] B9 Photos: backup, albums, thumbnails, EXIF · Depends on: B6

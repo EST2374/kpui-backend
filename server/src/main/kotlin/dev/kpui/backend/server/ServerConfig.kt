@@ -2,6 +2,8 @@ package dev.kpui.backend.server
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import dev.kpui.backend.blobs.BlobsConfig
+import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.db.DatabaseConfig
 import dev.kpui.backend.privacy.RetentionConfig
 import java.io.File
@@ -38,7 +40,11 @@ Administration, on the configured database, instead of serving:
 Environment variables override the settings: KPUI_HTTP_HOST, KPUI_HTTP_PORT,
 KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
 (or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE, KPUI_RETENTION_TOMBSTONES,
-KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED (durations such as 90d)."""
+KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED, KPUI_RETENTION_UNREFERENCED_BLOBS
+(durations such as 90d), KPUI_BLOBS_STORE (file or s3), KPUI_BLOBS_MAX_SIZE, KPUI_BLOBS_QUOTA
+(sizes such as 10G; 0: none), KPUI_S3_ENDPOINT, KPUI_S3_REGION, KPUI_S3_BUCKET,
+KPUI_S3_ACCESS_KEY, KPUI_S3_SECRET_KEY (or KPUI_S3_SECRET_KEY_FILE), KPUI_S3_PREFIX,
+KPUI_S3_PATH_STYLE."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -78,8 +84,12 @@ public data class ServerConfig(
      * rate limits use it; without it, every client behind the proxy shares the proxy's limits.
      */
     val trustForwardedHeaders: Boolean = false,
-    /** How long the server keeps tombstones, mutation results and expired sessions. */
+    /** How long the server keeps tombstones, mutation results, expired sessions and unreferenced blobs. */
     val retention: RetentionConfig = RetentionConfig(),
+    /** The limits of blobs. */
+    val blobs: BlobsConfig = BlobsConfig(),
+    /** The S3 store for blobs, or null to keep them in [dataDir]'s `blobs`. */
+    val s3: S3Config? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -95,6 +105,17 @@ public data class ServerConfig(
             "KPUI_RETENTION_TOMBSTONES" to "kpui.retention.tombstones",
             "KPUI_RETENTION_MUTATION_RESULTS" to "kpui.retention.mutation-results",
             "KPUI_RETENTION_EXPIRED" to "kpui.retention.expired",
+            "KPUI_RETENTION_UNREFERENCED_BLOBS" to "kpui.retention.unreferenced-blobs",
+            "KPUI_BLOBS_STORE" to "kpui.blobs.store",
+            "KPUI_BLOBS_MAX_SIZE" to "kpui.blobs.max-size",
+            "KPUI_BLOBS_QUOTA" to "kpui.blobs.quota",
+            "KPUI_S3_ENDPOINT" to "kpui.blobs.s3.endpoint",
+            "KPUI_S3_REGION" to "kpui.blobs.s3.region",
+            "KPUI_S3_BUCKET" to "kpui.blobs.s3.bucket",
+            "KPUI_S3_ACCESS_KEY" to "kpui.blobs.s3.access-key",
+            "KPUI_S3_SECRET_KEY" to "kpui.blobs.s3.secret-key",
+            "KPUI_S3_PREFIX" to "kpui.blobs.s3.prefix",
+            "KPUI_S3_PATH_STYLE" to "kpui.blobs.s3.path-style",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -109,6 +130,7 @@ public data class ServerConfig(
                 ENVIRONMENT.forEach { (variable, path) -> environment[variable]?.let { put(path, it) } }
                 // A secret in a file keeps it out of `docker inspect` and the process list.
                 environment["KPUI_DB_PASSWORD_FILE"]?.let { put("kpui.db.password", File(it).readText().trimEnd('\n', '\r')) }
+                environment["KPUI_S3_SECRET_KEY_FILE"]?.let { put("kpui.blobs.s3.secret-key", File(it).readText().trimEnd('\n', '\r')) }
             }
             val config = ConfigFactory.parseMap(overrides)
                 .withFallback(file).withFallback(dev).withFallback(defaults)
@@ -135,7 +157,25 @@ public data class ServerConfig(
                     tombstones = config.getDuration("retention.tombstones"),
                     mutationResults = config.getDuration("retention.mutation-results"),
                     expired = config.getDuration("retention.expired"),
+                    unreferencedBlobs = config.getDuration("retention.unreferenced-blobs"),
                 ),
+                blobs = BlobsConfig(
+                    maxBlobSize = config.getBytes("blobs.max-size"),
+                    quotaPerAccount = config.getBytes("blobs.quota").takeIf { it > 0 },
+                ),
+                s3 = when (val store = config.getString("blobs.store")) {
+                    "file" -> null
+                    "s3" -> S3Config(
+                        endpoint = config.getString("blobs.s3.endpoint").ifBlank { throw IllegalArgumentException("kpui.blobs.s3.endpoint is needed for the s3 store") },
+                        region = config.getString("blobs.s3.region"),
+                        bucket = config.getString("blobs.s3.bucket").ifBlank { throw IllegalArgumentException("kpui.blobs.s3.bucket is needed for the s3 store") },
+                        accessKey = config.getString("blobs.s3.access-key"),
+                        secretKey = config.getString("blobs.s3.secret-key"),
+                        prefix = config.getString("blobs.s3.prefix"),
+                        pathStyle = config.getBoolean("blobs.s3.path-style"),
+                    )
+                    else -> throw IllegalArgumentException("kpui.blobs.store is file or s3, not $store")
+                },
             )
         }
     }

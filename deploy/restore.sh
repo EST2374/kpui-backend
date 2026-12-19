@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Restores a backup made by deploy/backup.sh into an installation, replacing its data, and
-# renews the server's epoch so that every device resyncs in full (docs/architecture.md,
-# "Pulling changes"). The server is stopped meanwhile.
+# Restores a backup made by deploy/backup.sh into an installation, replacing its database and
+# the blobs of the file store (blobs in S3 stay as the bucket has them), and renews the
+# server's epoch so that every device resyncs in full (docs/architecture.md, "Pulling
+# changes"). The server is stopped meanwhile.
 #
 #   deploy/restore.sh <dir> [compose files...]     (the same compose files as the backup's)
 set -euo pipefail
@@ -33,6 +34,11 @@ else
   # belong to it; left beside the restored file they would be replayed into it.
   "${compose[@]}" run --rm --no-deps -T --entrypoint sh server \
     -c 'rm -f /data/kpui.db /data/kpui.db-wal /data/kpui.db-shm && cat > /data/kpui.db' < "$source_dir/kpui.db"
+fi
+if [[ -f "$source_dir/blobs.tar" ]]; then
+  # Uploads in progress start again from their first byte: their files are not in the backup.
+  "${compose[@]}" run --rm --no-deps -T --entrypoint sh server \
+    -c 'rm -rf /data/blobs /data/uploads && tar -C /data -xf -' < "$source_dir/blobs.tar"
 fi
 "${compose[@]}" run --rm --no-deps server admin renew-epoch
 "${compose[@]}" start server

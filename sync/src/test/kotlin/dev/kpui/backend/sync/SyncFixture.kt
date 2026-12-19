@@ -7,6 +7,10 @@ import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.core.FieldError
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.db.queryList
+import dev.kpui.backend.db.queryOne
+import dev.kpui.backend.db.update
+import java.sql.Connection
 import dev.kpui.backend.testing.TestClock
 import dev.kpui.backend.testing.TestDatabases
 import kotlinx.coroutines.runBlocking
@@ -31,7 +35,18 @@ val OtherItems = CollectionDefinition("other_items", maxPayloadBytes = 200) { em
 class SyncFixture(val db: Database) {
     val clock = TestClock()
     val auth = Auth(db, clock, Passwords.forTests())
-    val engine = SyncEngine(db, Collections(listOf(TestItems, OtherItems)), clock)
+    val blobs = TestBlobLinks()
+    val engine = SyncEngine(db, Collections(listOf(TestItems, OtherItems)), clock, blobs)
+
+    /** Stores blob [hash] in [space] as the blob module would after an upload. */
+    suspend fun storeBlob(space: String, hash: String) = db.write {
+        it.update("INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, 1, 0, 0)", space, hash)
+    }
+
+    /** The references the engine keeps, as (entity id, hash) pairs. */
+    suspend fun references(space: String): Set<Pair<String, String>> = db.read { connection ->
+        connection.queryList("SELECT entity_id, hash FROM entity_blobs WHERE space_id = ?", space) { it.getString(1) to it.getString(2) }.toSet()
+    }
 
     /** Signs a new device of [username] in, creating the account on first use. */
     suspend fun device(username: String = "alice", name: String = "Device"): Device {
@@ -40,7 +55,23 @@ class SyncFixture(val db: Database) {
         return Device(Principal(UUID.fromString(session.account.id), UUID.fromString(session.device.id)), session.account.personalSpaceId)
     }
 
-    /** A device as the engine sees it: its principal and its account's personal space. */
+    /** The blob module's side for the engine's tests: blobs are rows of `blobs`; links are counted. */
+class TestBlobLinks : BlobLinks {
+    val links = HashMap<String, Int>()
+
+    override fun missing(connection: Connection, spaceId: String, hashes: Collection<String>): Set<String> =
+        hashes.filter { connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, it) { true } == null }.toSet()
+
+    override fun linked(connection: Connection, spaceId: String, hashes: Collection<String>) {
+        hashes.forEach { links.merge(it, 1, Int::plus) }
+    }
+
+    override fun unlinked(connection: Connection, spaceId: String, hashes: Collection<String>, now: Long) {
+        hashes.forEach { links.merge(it, -1, Int::plus) }
+    }
+}
+
+/** A device as the engine sees it: its principal and its account's personal space. */
     class Device(val principal: Principal, val space: String)
 
     companion object {

@@ -1,0 +1,412 @@
+package dev.kpui.backend.blobs
+
+import dev.kpui.backend.auth.Principal
+import dev.kpui.backend.core.Ids
+import dev.kpui.backend.core.Problem
+import dev.kpui.backend.core.ProblemCodes
+import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.db.Database
+import dev.kpui.backend.db.queryList
+import dev.kpui.backend.db.queryOne
+import dev.kpui.backend.db.update
+import dev.kpui.backend.sync.BlobLinks
+import dev.kpui.backend.sync.SyncCodes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.sql.Connection
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.HexFormat
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
+import kotlin.io.path.fileSize
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+
+/** The limits of blobs and uploads. */
+public data class BlobsConfig(
+    /** The largest blob; S3 takes at most 5 GiB in one request. */
+    val maxBlobSize: Long = 4L * 1024 * 1024 * 1024,
+    /** What the spaces an account owns may hold in all, uploads in progress included; null: no limit. */
+    val quotaPerAccount: Long? = null,
+    /** How long an upload that receives nothing is kept. */
+    val uploadTtl: Duration = Duration.ofHours(24),
+)
+
+/**
+ * Blobs (docs/architecture.md, "Blobs, files and photos"): the bytes of files and photos in a
+ * [BlobStore], named by their SHA-256 within a space; uploads in the style of tus 1.0 (create,
+ * append at an offset, ask for the offset, checked against the hash at the end); ranged
+ * downloads; the references from entities ([BlobLinks]); quotas per account; and the
+ * retention of blobs nothing refers to any more.
+ *
+ * Uploads in progress are files under [uploadsDir] (`<space id>/<upload id>`), whose length is
+ * the offset: a chunk cut off midway keeps what arrived, and the client continues from there.
+ */
+public class Blobs(
+    private val db: Database,
+    private val store: BlobStore,
+    private val uploadsDir: Path,
+    private val clock: Clock = Clock.systemUTC(),
+    private val config: BlobsConfig = BlobsConfig(),
+) : BlobLinks {
+    private val ids = Ids(clock)
+    private val log = LoggerFactory.getLogger(Blobs::class.java)
+
+    // One server process serves an installation, so locks in memory are enough: chunks of the
+    // same upload are appended one at a time, and storing a blob never races its deletion.
+    // Two sets, because finishing an upload takes its blob's lock while holding the upload's.
+    private val uploadLocks = Array(64) { Mutex() }
+    private val blobLocks = Array(64) { Mutex() }
+
+    private fun lockFor(uploadId: String) = uploadLocks[Math.floorMod(uploadId.hashCode(), uploadLocks.size)]
+
+    private fun blobLock(spaceId: String, hash: String) = blobLocks[Math.floorMod((spaceId + hash).hashCode(), blobLocks.size)]
+
+    init {
+        Files.createDirectories(uploadsDir)
+    }
+
+    // ---- uploads ----
+
+    /**
+     * Starts the upload of blob [hash] ([size] bytes) into [spaceId], or returns where it stands:
+     * complete if the space has the blob already, the open upload if one exists (from this or
+     * another device). The boolean is true when a new upload was made.
+     */
+    public suspend fun createUpload(principal: Principal, spaceId: String, hash: String, size: Long): Pair<Upload, Boolean> {
+        if (size > config.maxBlobSize) {
+            throw ProblemException(Problem(title = "Blob too large", status = 413, code = BlobCodes.TOO_LARGE, detail = "A blob may have at most ${config.maxBlobSize} bytes."))
+        }
+        val result = db.write { connection ->
+            requireRole(connection, principal, spaceId, WRITERS)
+            connection.queryOne("SELECT size FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { it.getLong(1) }?.let { stored ->
+                return@write Upload(spaceId = spaceId, sha256 = hash, size = stored, offset = stored, complete = true) to false
+            }
+            connection.queryOne("SELECT * FROM uploads WHERE space_id = ? AND hash = ?", spaceId, hash) { uploadRow(it) }?.let { open ->
+                // Another device announced the same bytes with another size: one of them is wrong.
+                if (open.size != size) throw ProblemException(Problem(title = "Upload exists", status = 409, code = BlobCodes.OFFSET_MISMATCH, detail = "An upload of this blob with another size is in progress."))
+                return@write open to false
+            }
+            config.quotaPerAccount?.let { quota ->
+                val owner = ownerOf(connection, spaceId)
+                val taken = owner?.let { usage(connection, it) }?.let { it.first + it.second } ?: 0
+                if (taken + size > quota) {
+                    throw ProblemException(
+                        Problem(title = "Quota exceeded", status = 507, code = BlobCodes.QUOTA_EXCEEDED, detail = "The space's owner has ${quota - taken} of $quota bytes left."),
+                    )
+                }
+            }
+            val id = ids.next().toString()
+            val now = clock.millis()
+            connection.update(
+                "INSERT INTO uploads (id, space_id, account_id, hash, size, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id, spaceId, principal.accountId.toString(), hash, size, now, now + config.uploadTtl.toMillis(),
+            )
+            Upload(id, spaceId, hash, size, 0, false, Instant.ofEpochMilli(now + config.uploadTtl.toMillis()).toString()) to true
+        }
+        val upload = result.first
+        if (result.second) withContext(Dispatchers.IO) {
+            val file = fileOf(upload.spaceId, upload.id!!)
+            Files.createDirectories(file.parent)
+            Files.deleteIfExists(file)
+            Files.createFile(file)
+        }
+        return upload.withOffset() to result.second
+    }
+
+    /** Where upload [id] stands. */
+    public suspend fun upload(principal: Principal, id: String): Upload = db.read { connection ->
+        val upload = findUpload(connection, id)
+        requireRole(connection, principal, upload.spaceId, WRITERS)
+        upload
+    }.withOffset()
+
+    /**
+     * Appends [body] to upload [id] at [offset], which must be where the upload stands. When the
+     * last byte arrives, the bytes are checked against the hash and stored as the blob.
+     */
+    public suspend fun append(principal: Principal, id: String, offset: Long, body: InputStream): Upload = lockFor(id).withLock {
+        val upload = upload(principal, id)
+        if (offset != upload.offset) {
+            throw ProblemException(
+                Problem(title = "Wrong offset", status = 409, code = BlobCodes.OFFSET_MISMATCH, detail = "The upload stands at ${upload.offset}."),
+                headers = mapOf(UPLOAD_OFFSET to upload.offset.toString()),
+            )
+        }
+        val file = fileOf(upload.spaceId, id)
+        val remaining = upload.size - offset
+        val written = withContext(Dispatchers.IO) {
+            Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = body.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > remaining) break
+                    out.write(buffer, 0, n)
+                }
+                total
+            }
+        }
+        if (written > remaining) {
+            withContext(Dispatchers.IO) { Files.newByteChannel(file, StandardOpenOption.WRITE).use { it.truncate(offset) } }
+            throw ProblemException(Problem(title = "Chunk too large", status = 413, code = ProblemCodes.REQUEST_TOO_LARGE, detail = "The upload takes $remaining more bytes."))
+        }
+        val expires = clock.millis() + config.uploadTtl.toMillis()
+        db.write { it.update("UPDATE uploads SET expires_at = ? WHERE id = ?", expires, id) }
+        if (offset + written < upload.size) return@withLock upload.copy(offset = offset + written, expiresAt = Instant.ofEpochMilli(expires).toString())
+        finish(upload, file)
+    }
+
+    private suspend fun finish(upload: Upload, file: Path): Upload {
+        val actual = withContext(Dispatchers.IO) { sha256Of(file) }
+        if (actual != upload.sha256) {
+            db.write { it.update("DELETE FROM uploads WHERE id = ?", upload.id) }
+            withContext(Dispatchers.IO) { file.deleteIfExists() }
+            throw ProblemException(
+                Problem(title = "Checksum mismatch", status = 422, code = BlobCodes.CHECKSUM_MISMATCH, detail = "The bytes do not have the announced SHA-256; the upload was discarded."),
+            )
+        }
+        blobLock(upload.spaceId, upload.sha256).withLock {
+            store.put(upload.spaceId, upload.sha256, file)
+            db.write { connection ->
+                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", upload.spaceId, upload.sha256) { true } ?: false
+                if (!exists) {
+                    val now = clock.millis()
+                    // Unreferenced until an entity names it; the client pushes that entity next.
+                    connection.update(
+                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                        upload.spaceId, upload.sha256, upload.size, now, now,
+                    )
+                }
+                connection.update("DELETE FROM uploads WHERE id = ?", upload.id)
+            }
+        }
+        withContext(Dispatchers.IO) { file.deleteIfExists() }
+        return upload.copy(offset = upload.size, complete = true, expiresAt = null)
+    }
+
+    /** Cancels upload [id] and drops what it received. */
+    public suspend fun cancel(principal: Principal, id: String): Unit = lockFor(id).withLock {
+        val upload = upload(principal, id)
+        db.write { it.update("DELETE FROM uploads WHERE id = ?", id) }
+        withContext(Dispatchers.IO) { fileOf(upload.spaceId, id).deleteIfExists() }
+    }
+
+    private fun fileOf(spaceId: String, uploadId: String): Path = uploadsDir.resolve(spaceId).resolve(uploadId)
+
+    private suspend fun Upload.withOffset(): Upload {
+        if (complete) return this
+        val file = fileOf(spaceId, id!!)
+        return copy(offset = withContext(Dispatchers.IO) { if (file.exists()) file.fileSize() else 0 })
+    }
+
+    private fun findUpload(connection: Connection, id: String): Upload =
+        connection.queryOne("SELECT * FROM uploads WHERE id = ?", id) { uploadRow(it) } ?: throw notFound("No such upload.")
+
+    private fun uploadRow(row: java.sql.ResultSet) = Upload(
+        id = row.getString("id"),
+        spaceId = row.getString("space_id"),
+        sha256 = row.getString("hash"),
+        size = row.getLong("size"),
+        offset = 0,
+        complete = false,
+        expiresAt = Instant.ofEpochMilli(row.getLong("expires_at")).toString(),
+    )
+
+    // ---- downloads ----
+
+    /** The size of blob [hash] of [spaceId], if the account may read it. */
+    public suspend fun sizeOf(principal: Principal, spaceId: String, hash: String): Long = db.read { connection ->
+        requireRole(connection, principal, spaceId, READERS)
+        connection.queryOne("SELECT size FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { it.getLong(1) }
+            ?: throw notFound("The space has no such blob.")
+    }
+
+    /** Opens [length] bytes of a blob from [offset]; check access with [sizeOf] first. */
+    public suspend fun open(spaceId: String, hash: String, offset: Long, length: Long): InputStream = store.open(spaceId, hash, offset, length)
+
+    // ---- quota ----
+
+    /** What the spaces [principal]'s account owns hold, and its quota. */
+    public suspend fun storage(principal: Principal): Storage = db.read { connection ->
+        val (used, pending) = usage(connection, principal.accountId.toString())
+        Storage(used, pending, config.quotaPerAccount)
+    }
+
+    /** The bytes of stored blobs and of uploads in progress in the spaces [accountId] owns. */
+    private fun usage(connection: Connection, accountId: String): Pair<Long, Long> {
+        val used = connection.queryOne(
+            "SELECT COALESCE(SUM(b.size), 0) FROM blobs b JOIN space_members m ON m.space_id = b.space_id WHERE m.account_id = ? AND m.role = 'owner'",
+            accountId,
+        ) { it.getLong(1) } ?: 0
+        val pending = connection.queryOne(
+            "SELECT COALESCE(SUM(u.size), 0) FROM uploads u JOIN space_members m ON m.space_id = u.space_id WHERE m.account_id = ? AND m.role = 'owner'",
+            accountId,
+        ) { it.getLong(1) } ?: 0
+        return used to pending
+    }
+
+    private fun ownerOf(connection: Connection, spaceId: String): String? =
+        connection.queryOne("SELECT account_id FROM space_members WHERE space_id = ? AND role = 'owner'", spaceId) { it.getString(1) }
+
+    // ---- references (the sync engine's side) ----
+
+    override fun missing(connection: Connection, spaceId: String, hashes: Collection<String>): Set<String> {
+        if (hashes.isEmpty()) return emptySet()
+        val stored = connection.queryList(
+            "SELECT hash FROM blobs WHERE space_id = ? AND hash IN (${hashes.joinToString { "?" }})",
+            spaceId, *hashes.toTypedArray(),
+        ) { it.getString(1) }.toSet()
+        return hashes.toSet() - stored
+    }
+
+    override fun linked(connection: Connection, spaceId: String, hashes: Collection<String>) {
+        for (hash in hashes) connection.update("UPDATE blobs SET unreferenced_since = NULL WHERE space_id = ? AND hash = ?", spaceId, hash)
+    }
+
+    override fun unlinked(connection: Connection, spaceId: String, hashes: Collection<String>, now: Long) {
+        for (hash in hashes) {
+            connection.update(
+                """UPDATE blobs SET unreferenced_since = ? WHERE space_id = ? AND hash = ?
+                   AND NOT EXISTS (SELECT 1 FROM entity_blobs r WHERE r.space_id = ? AND r.hash = ?)""",
+                now, spaceId, hash, spaceId, hash,
+            )
+        }
+    }
+
+    // ---- retention ----
+
+    /**
+     * Deletes the blobs nothing has referred to since before [olderThan] (the grace period lets
+     * a device push the entity after its upload, or undo a deletion), and returns how many.
+     */
+    public suspend fun collect(olderThan: Instant): Int {
+        val candidates = db.read { connection ->
+            connection.queryList(
+                "SELECT space_id, hash FROM blobs WHERE unreferenced_since IS NOT NULL AND unreferenced_since < ?",
+                olderThan.toEpochMilli(),
+            ) { it.getString(1) to it.getString(2) }
+        }
+        var deleted = 0
+        for ((space, hash) in candidates) {
+            blobLock(space, hash).withLock {
+                val gone = db.write { connection ->
+                    connection.update(
+                        """DELETE FROM blobs WHERE space_id = ? AND hash = ? AND unreferenced_since IS NOT NULL AND unreferenced_since < ?
+                           AND NOT EXISTS (SELECT 1 FROM entity_blobs r WHERE r.space_id = ? AND r.hash = ?)""",
+                        space, hash, olderThan.toEpochMilli(), space, hash,
+                    )
+                }
+                if (gone > 0) {
+                    store.delete(space, hash)
+                    deleted++
+                }
+            }
+        }
+        return deleted
+    }
+
+    /**
+     * Drops uploads that received nothing since their expiry, and upload files that no upload
+     * owns any more (their space or account was erased); returns how many uploads expired.
+     */
+    public suspend fun expireUploads(now: Instant = clock.instant()): Int {
+        val expired = db.write { connection ->
+            val rows = connection.queryList("SELECT id, space_id FROM uploads WHERE expires_at < ?", now.toEpochMilli()) { it.getString(1) to it.getString(2) }
+            rows.forEach { connection.update("DELETE FROM uploads WHERE id = ?", it.first) }
+            rows
+        }
+        withContext(Dispatchers.IO) { expired.forEach { (id, space) -> fileOf(space, id).deleteIfExists() } }
+        val open = db.read { connection -> connection.queryList("SELECT id FROM uploads") { it.getString(1) }.toSet() }
+        withContext(Dispatchers.IO) {
+            if (!uploadsDir.isDirectory()) return@withContext
+            for (spaceDir in uploadsDir.listDirectoryEntries()) {
+                if (!spaceDir.isDirectory()) continue
+                for (file in spaceDir.listDirectoryEntries()) {
+                    // A file younger than an hour may belong to an upload made after the query above.
+                    val old = Files.getLastModifiedTime(file).toInstant().isBefore(now.minus(Duration.ofHours(1)))
+                    if (file.name !in open && old) lockFor(file.name).withLock { file.deleteIfExists() }
+                }
+                runCatching { Files.deleteIfExists(spaceDir) }
+            }
+        }
+        return expired.size
+    }
+
+    // ---- export and erasure ----
+
+    /** Every blob of [spaceId], for the export. */
+    public suspend fun blobsOf(spaceId: String): List<BlobInfo> = db.read { connection ->
+        connection.queryList("SELECT hash, size, created_at, unreferenced_since FROM blobs WHERE space_id = ? ORDER BY created_at, hash", spaceId) {
+            BlobInfo(it.getString(1), it.getLong(2), Instant.ofEpochMilli(it.getLong(3)).toString(), it.getObject(4) == null)
+        }
+    }
+
+    /**
+     * After [spaceIds] were deleted from the database (erasure), deletes their bytes and uploads.
+     * A failure is logged, not thrown: the account is gone, and the retention job's sweep of
+     * uploads and the operator's store keep what is left from being served.
+     */
+    public suspend fun forgetSpaces(spaceIds: Collection<String>) {
+        for (space in spaceIds) {
+            try {
+                store.deleteSpace(space)
+                withContext(Dispatchers.IO) { deleteTree(uploadsDir.resolve(space)) }
+            } catch (e: Exception) {
+                log.error("Deleting the blobs of an erased space failed", e)
+            }
+        }
+    }
+
+    /** Whether the store answers. */
+    public suspend fun isReady(): Boolean = store.isReady()
+
+    // ---- helpers ----
+
+    private fun requireRole(connection: Connection, principal: Principal, spaceId: String, roles: Set<String>) {
+        val role = connection.queryOne(
+            "SELECT role FROM space_members WHERE space_id = ? AND account_id = ?",
+            spaceId, principal.accountId.toString(),
+        ) { it.getString(1) }
+        if (role == null || role !in roles) {
+            throw ProblemException(Problem(title = "No access", status = 403, code = SyncCodes.NO_ACCESS, detail = "The account cannot use this space's blobs."))
+        }
+    }
+
+    private fun notFound(detail: String) = ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = detail))
+
+    public companion object {
+        /** The header that says where an upload stands (as in tus 1.0). */
+        public const val UPLOAD_OFFSET: String = "Upload-Offset"
+
+        private val WRITERS = setOf("owner", "editor")
+        private val READERS = setOf("owner", "editor", "viewer")
+
+        /** The SHA-256 of [file] in lowercase hex. */
+        public fun sha256Of(file: Path): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            Files.newInputStream(file).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest())
+        }
+    }
+}

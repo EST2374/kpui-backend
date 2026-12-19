@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Starts the image with Compose on SQLite, then on PostgreSQL, and checks that it becomes ready,
-# survives a restart and goes unready (503) while PostgreSQL is down. CI runs it after building
+# Starts the image with Compose on SQLite, on PostgreSQL and with blobs in S3 (SeaweedFS), and
+# checks that it becomes ready, survives a restart, stores and reads a blob, backs up and
+# restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building
 # the image; it catches what the tests cannot, such as a JDK module missing from the jlink
 # runtime or a container setting that breaks the SQLite driver.
 #
@@ -43,21 +44,43 @@ note() {
 
 uuid() { cat /proc/sys/kernel/random/uuid; }
 
+# Uploads the text $1 as a blob into the account's space in one chunk.
+blob() {
+  local hash id
+  hash="$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
+  id="$(curl -sf -H "Authorization: Bearer $access" -H 'Content-Type: application/json' "localhost:8080/api/v1/spaces/$space/uploads" \
+    -d '{"sha256":"'"$hash"'","size":'"${#1}"'}' | sed -E 's/.*"id":"([^"]+)".*/\1/')"
+  curl -sf -X PATCH -H "Authorization: Bearer $access" -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' \
+    --data-binary "$1" "localhost:8080/api/v1/uploads/$id" | grep -q '"complete":true' \
+    || { echo "uploading a blob failed" >&2; return 1; }
+}
+
+# Prints the blob whose bytes are the text $1, or fails if the server does not have it.
+fetch() {
+  curl -sf -H "Authorization: Bearer $access" \
+    "localhost:8080/api/v1/spaces/$space/blobs/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
+}
+
 # Backs up, changes something, restores: the change is gone, and a device's old sync token
 # gets a full resync because the restore renewed the epoch.
 backup_and_restore() {
   local dir token changes
   dir="$(mktemp -d)"
   note "before the backup"
+  blob "a photo before the backup"
+  [[ "$(fetch "a photo before the backup")" == "a photo before the backup" ]] || { echo "a blob does not read back" >&2; return 1; }
   token="$(curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/sync/changes | sed -E 's/.*"token":"([^"]+)".*/\1/')"
   ./backup.sh "$dir/backup" "${files[@]}"
   note "after the backup"
+  blob "a photo after the backup"
   ./restore.sh "$dir/backup" "${files[@]}"
   ready 200
   changes="$(curl -sf -H "Authorization: Bearer $access" "localhost:8080/api/v1/sync/changes?token=$token")"
   grep -q '"reset":true' <<<"$changes" || { echo "the restore did not reset sync tokens" >&2; return 1; }
   grep -q 'before the backup' <<<"$changes" || { echo "the restore lost the backed-up note" >&2; return 1; }
   if grep -q 'after the backup' <<<"$changes"; then echo "the restore kept a later note" >&2; return 1; fi
+  [[ "$(fetch "a photo before the backup")" == "a photo before the backup" ]] || { echo "the restore lost a blob" >&2; return 1; }
+  if fetch "a photo after the backup" >/dev/null; then echo "the restore kept a later blob" >&2; return 1; fi
   rm -rf "$dir"
 }
 
@@ -83,6 +106,12 @@ run() {
     docker compose "$@" start postgres
     ready 200
   fi
+  if docker compose "$@" config --services | grep -qx s3; then
+    docker compose "$@" stop s3
+    ready 503
+    docker compose "$@" start s3
+    ready 200
+  fi
   if docker compose "$@" logs server | grep -q '"level":"ERROR"'; then
     echo "The server logged errors" >&2
     return 1
@@ -94,3 +123,4 @@ run() {
 
 run sqlite -f compose.yaml
 run postgresql -f compose.yaml -f compose.postgres.yaml
+run s3 -f compose.yaml -f compose.s3.yaml

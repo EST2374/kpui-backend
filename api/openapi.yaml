@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.1.2
+  version: 0.1.3
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -323,10 +323,12 @@ paths:
         Returns the latest state of every entity that changed since `token` in the spaces the
         account can read, in sequence order per space, at most `limit`. Repeat with the
         returned token while `has_more` is true. Without a token the client gets everything.
-        `reset: true` means the token can no longer be served (a restore, or purged
-        tombstones): the response then is the start of a full snapshot, and once it is
+        `reset: true` means the token can no longer be served (a restore, purged
+        tombstones, other `collections` than the token was made for, or a token the server
+        cannot read): the response then is the start of a full snapshot, and once it is
         complete the client drops local entities that were not in it, except changes it has
-        not pushed yet.
+        not pushed yet. A first sync and a snapshot contain no tombstones. A collection the
+        server does not know is a 400 with `sync.unknown_collection`.
       parameters:
         - name: token
           in: query
@@ -375,7 +377,10 @@ paths:
       description: |
         Mutations are applied in order, each atomically on its own. The response has one
         result per mutation, in the same order. Retrying with the same `mutation_id` returns
-        the first result instead of applying twice, for 30 days.
+        the first result of an applied or rejected mutation instead of applying twice, for 30
+        days; a conflict is evaluated again. A malformed mutation (an id that is not a UUID,
+        an unknown `op`, a `put` without payload) fails the whole request with 400 before
+        anything is applied. The body may have up to 16 MiB; split larger pushes.
       requestBody:
         required: true
         content:

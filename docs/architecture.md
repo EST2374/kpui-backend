@@ -131,9 +131,14 @@ One engine for every kind of data the apps keep offline. A module only defines a
 - An entity appears once per pull with its latest state, however often it changed: the client
   wants the result, not the history.
 - `reset: true` tells the client its token can no longer be served: the server was restored
-  from a backup (its `epoch` changed), or tombstones newer than the token were purged. The
+  from a backup (its `epoch` changed), tombstones newer than the token were purged, the client
+  asks for other collections than the token was made for, or the token cannot be read. The
   client then takes a full snapshot and drops local entities that are not in it, except
-  changes it has not pushed yet.
+  changes it has not pushed yet. A first sync and a snapshot leave tombstones out.
+- The token also remembers each space's `purged_seq` as it was, so that only a purge *after*
+  the token resets it; a position below an older purge is the middle of a snapshot.
+- The space's sequence is read before its entities, and only entities up to it are returned:
+  a change committed during the pull has a higher `rev` and comes with the next one.
 
 ### Pushing changes
 
@@ -147,7 +152,13 @@ id, op: put|delete, base_rev, payload, payload_format, key_id}`.
   remembers results per device for 30 days, so a retry after a lost answer returns the first
   result instead of applying twice. The device's offline queue can always simply resend.
 - **Optimistic concurrency:** `base_rev` is the `rev` the device's change was made on (`null`
-  for a new entity). If the server's `rev` is different, the result is `conflict`.
+  for a new entity). If the server's `rev` is different, the result is `conflict`. Conflicts are
+  not remembered, so a retry is judged again. If the base no longer exists on the server (a
+  purged tombstone), the change applies: there is nothing left to lose. Deleting a tombstone
+  again is `applied` without a new revision.
+- Malformed mutations (ids that are not UUIDs, an unknown `op`) fail the whole push with 400
+  before anything is applied; they are bugs, not conflicts. The body of a push may have up to
+  16 MiB.
 
 ### Conflicts
 

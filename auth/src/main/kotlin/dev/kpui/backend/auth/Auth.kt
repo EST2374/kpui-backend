@@ -151,6 +151,14 @@ public class Auth(
         return Principal(session.accountId, session.id)
     }
 
+    /** Whether the device session of [principal] still may act (not revoked, not expired). */
+    public suspend fun isActive(principal: Principal): Boolean = db.read { connection ->
+        connection.queryOne(
+            "SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL AND refresh_expires_at > ?",
+            principal.sessionId.toString(), now(),
+        ) { true } ?: false
+    }
+
     // ---- the account and its devices ----
 
     /** The account of [principal]. */

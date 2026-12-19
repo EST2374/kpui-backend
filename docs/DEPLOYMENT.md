@@ -29,6 +29,25 @@ writer, backups while the server runs. Take PostgreSQL when more than a few doze
 the server, or when you already run and back up PostgreSQL elsewhere. Moving from one to the
 other later means exporting and importing the accounts, so choose at the start.
 
+## Where files and photos go
+
+The bytes of files and photos (blobs) are kept in the data volume by default
+(`/data/blobs`), beside the database: one volume to back up. To keep them elsewhere, use S3:
+
+- **A hosted object store** in the EU (Hetzner Object Storage, or any S3-compatible one): make
+  a bucket and a key for it, and set `KPUI_BLOBS_STORE=s3`, `KPUI_S3_ENDPOINT` (for example
+  `https://fsn1.your-objectstorage.com`), `KPUI_S3_REGION`, `KPUI_S3_BUCKET`,
+  `KPUI_S3_ACCESS_KEY` and `KPUI_S3_SECRET_KEY` (or `KPUI_S3_SECRET_KEY_FILE`) for the server.
+  Set `KPUI_S3_PATH_STYLE=false` if the store wants `https://bucket.endpoint/` addresses. The
+  provider then processes the files for you: it needs a data processing agreement (Art. 28).
+- **SeaweedFS beside the server**, on another disk: add `deploy/compose.s3.yaml` to every
+  command, and set `KPUI_S3_SECRET_KEY` in `deploy/.env`.
+
+Switching an installation from one store to the other means copying the blobs over
+(`<space id>/<two hex digits>/<hash>` on disk, `<space id>/<hash>` in the bucket). A file may
+have 4 GiB (`KPUI_BLOBS_MAX_SIZE`); `KPUI_BLOBS_QUOTA` (for example `20G`) limits what the
+spaces of one account may hold in all, and is off by default.
+
 ## First start
 
 1. Clone the repository and create `deploy/.env` (never committed; Compose reads it for
@@ -82,7 +101,8 @@ point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server).
   `KPUI_HTTP_TRUST_FORWARDED_HEADERS=true`, or every client shares the proxy's sign-in limits;
 - not buffer `/api/v1/events`, a stream of Server-Sent Events (nginx: `proxy_buffering off;`
   and a `proxy_read_timeout` of a few minutes);
-- allow request bodies of 16 MiB (nginx: `client_max_body_size 16m;`);
+- allow request bodies of 64 MiB, the largest chunk of an upload (nginx:
+  `client_max_body_size 64m;`);
 - write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says.
 
 ## Settings
@@ -90,9 +110,9 @@ point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server).
 The defaults are in `server/src/main/resources/kpui-defaults.conf`; `KPUI_*` variables
 override them (the list is in `kpui-backend --help`). Put them under `environment:` of the
 `server` service in a Compose file of your own, passed after the others. The retention periods
-of `docs/PRIVACY.md` rule 7 are `KPUI_RETENTION_TOMBSTONES`, `KPUI_RETENTION_MUTATION_RESULTS`
-and `KPUI_RETENTION_EXPIRED` (durations such as `90d`); the job that applies them runs at
-start and then daily.
+of `docs/PRIVACY.md` rule 7 are `KPUI_RETENTION_TOMBSTONES`, `KPUI_RETENTION_MUTATION_RESULTS`,
+`KPUI_RETENTION_EXPIRED` and `KPUI_RETENTION_UNREFERENCED_BLOBS` (durations such as `90d`);
+the job that applies them runs at start and then daily.
 
 ## Logs
 
@@ -110,8 +130,14 @@ and in `/etc/systemd/journald.conf`, `MaxRetentionSec=14day`, then restart `dock
 
 `deploy/backup.sh` writes a consistent backup of the running installation into a new
 directory: SQLite through the server's own copy (`admin backup`), PostgreSQL through
-`pg_dump`. From B6 on it also copies the blobs. It does not keep old backups; copy them off the
-host and let the copy age out after 30 days, as the privacy policy promises.
+`pg_dump`, then the blobs of the file store as `blobs.tar`. Blobs are named by their content
+and deleted only a week after nothing refers to them, so the copy taken after the database
+holds every blob the database names. It does not keep old backups; copy them off the host and
+let the copy age out after 30 days, as the privacy policy promises.
+
+Blobs in S3 are not in that directory. Back the bucket up on its own, at the same time (for
+example `restic backup` of an `rclone mount`, or the provider's versioning with a 30-day
+lifecycle rule): a restore of the database then finds the blobs it names.
 
 A nightly run with [restic](https://restic.net/) to storage in the EU (a Hetzner Storage Box,
 S3 at an EU provider) looks like this, as root, in `/etc/cron.d/kpui-backup` or a systemd

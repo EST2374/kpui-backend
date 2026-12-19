@@ -1,0 +1,48 @@
+# Blobs in S3 instead of the data volume, on top of compose.yaml (and compose.postgres.yaml if
+# used). SeaweedFS here is a small S3 server beside kpui-backend, for installations that want
+# the blobs on another disk or machine; for a hosted object store (Hetzner, any S3) leave the
+# `s3` services out and set the KPUI_S3_* variables to it instead (docs/DEPLOYMENT.md).
+#   docker compose -f deploy/compose.yaml -f deploy/compose.s3.yaml up -d --build
+# Set KPUI_S3_SECRET_KEY in deploy/.env (never committed) for anything but development.
+services:
+  s3:
+    image: chrislusf/seaweedfs:3.97
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        printf '{"identities":[{"name":"kpui","credentials":[{"accessKey":"kpui","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' "$$KPUI_S3_SECRET_KEY" > /tmp/s3.json
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024 -volume.max=0
+    environment:
+      KPUI_S3_SECRET_KEY: ${KPUI_S3_SECRET_KEY:-kpui-dev-only}
+    volumes:
+      - s3data:/data
+    restart: unless-stopped
+
+  # Makes the bucket once; ends when it exists.
+  s3-init:
+    image: chrislusf/seaweedfs:3.97
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          out="$$(echo 's3.bucket.create -name kpui' | weed shell -master=s3:9333 -filer=s3:8888 2>&1)"
+          case "$$out" in *"created bucket"*|*"already exist"*) exit 0 ;; esac
+          sleep 2
+        done
+        echo "$$out"; exit 1
+    depends_on:
+      - s3
+
+  server:
+    environment:
+      KPUI_BLOBS_STORE: s3
+      KPUI_S3_ENDPOINT: http://s3:8333
+      KPUI_S3_BUCKET: kpui
+      KPUI_S3_ACCESS_KEY: kpui
+      KPUI_S3_SECRET_KEY: ${KPUI_S3_SECRET_KEY:-kpui-dev-only}
+    depends_on:
+      s3-init:
+        condition: service_completed_successfully
+
+volumes:
+  s3data: {}

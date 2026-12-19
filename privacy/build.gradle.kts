@@ -6,6 +6,7 @@ plugins {
 
 dependencies {
     api(project(":sync"))
+    api(project(":blobs"))
 
     testImplementation(project(":testing"))
 }

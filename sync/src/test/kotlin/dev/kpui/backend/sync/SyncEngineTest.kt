@@ -282,4 +282,40 @@ class SyncEngineTest {
         assertEquals(1, engine.forgetMutationResults(clock.instant().minus(SyncEngine.MUTATION_RESULT_RETENTION)))
         assertEquals(0, engine.forgetMutationResults(Instant.EPOCH))
     }
+
+    @Test
+    fun blobReferencesNeedStoredBlobsAndFollowTheEntity() = SyncFixture.run {
+        val alice = device()
+        val (a, b) = "a".repeat(64) to "b".repeat(64)
+        storeBlob(alice.space, a)
+        val id = newId()
+        val first = put(alice.space, id).copy(blobRefs = listOf(a, b))
+        val missing = engine.push(alice.principal, listOf(first)).results.single()
+        assertEquals(MutationResult.REJECTED, missing.status)
+        assertEquals(SyncCodes.BLOB_MISSING, missing.problem?.code)
+        assertEquals(emptySet(), references(alice.space))
+
+        storeBlob(alice.space, b)
+        val applied = engine.push(alice.principal, listOf(first)).results.single()
+        assertEquals(MutationResult.APPLIED, applied.status, "the same mutation applies once the blob is there")
+        assertEquals(setOf(id to a, id to b), references(alice.space))
+        assertEquals(listOf(a, b), engine.pull(alice.principal, null, null, 10).changes.single().blobRefs)
+
+        val rev = engine.push(alice.principal, listOf(put(alice.space, id, base = applied.rev).copy(blobRefs = listOf(b)))).results.single().rev
+        assertEquals(setOf(id to b), references(alice.space))
+        assertEquals(mapOf(a to 0, b to 1), blobs.links)
+
+        engine.push(alice.principal, listOf(delete(alice.space, id, rev)))
+        assertEquals(emptySet(), references(alice.space))
+        assertNull(engine.pull(alice.principal, null, null, 10).changes.singleOrNull())
+        assertEquals(mapOf(a to 0, b to 0), blobs.links)
+    }
+
+    @Test
+    fun malformedBlobReferencesFailThePush() = SyncFixture.run {
+        val alice = device()
+        val bad = put(alice.space, newId()).copy(blobRefs = listOf("not-a-hash", "c".repeat(64), "c".repeat(64)))
+        val problem = assertFailsWith<ProblemException> { engine.push(alice.principal, listOf(bad)) }.problem
+        assertEquals(setOf("mutations[0].blob_refs[0]", "mutations[0].blob_refs"), problem.errors.orEmpty().map { it.field }.toSet())
+    }
 }

@@ -25,11 +25,11 @@ class ConvergenceTest {
         for (seed in 0 until 12) SyncFixture.run { converge(Random(seed), seed) }
     }
 
-    private class Pending(val delete: Boolean, val text: String?)
+    private class Pending(val delete: Boolean, val text: String?, val refs: List<String> = emptyList())
 
     private inner class SimulatedDevice(val device: SyncFixture.Device) {
-        /** What the device shows: id to text, deleted entities absent. */
-        val items = HashMap<String, String>()
+        /** What the device shows: id to text and the blobs it refers to, deleted entities absent. */
+        val items = HashMap<String, Pair<String, List<String>>>()
 
         /** The revision of each entity as the device last got it from the server. */
         val serverRev = HashMap<String, Long>()
@@ -41,6 +41,10 @@ class ConvergenceTest {
         val devices = (1..3).map { SimulatedDevice(device(name = "Device $it")) }
         val space = devices.first().device.space
         var counter = 0
+        // Items refer to some of these blobs, which the space has.
+        val hashes = (1..4).map { "%064x".format(it) }
+        hashes.forEach { storeBlob(space, it) }
+        fun someBlobs() = hashes.filter { random.nextInt(3) == 0 }
 
         fun editOffline(sim: SimulatedDevice) {
             val existing = sim.items.keys.sorted()
@@ -48,8 +52,9 @@ class ConvergenceTest {
                 existing.isEmpty() || random.nextInt(3) == 0 -> {
                     val id = UUID.randomUUID().toString()
                     val text = "new ${counter++}"
-                    sim.items[id] = text
-                    sim.pending[id] = Pending(delete = false, text = text)
+                    val refs = someBlobs()
+                    sim.items[id] = text to refs
+                    sim.pending[id] = Pending(delete = false, text = text, refs = refs)
                 }
                 random.nextInt(4) == 0 -> {
                     val id = existing.random(random)
@@ -59,8 +64,9 @@ class ConvergenceTest {
                 else -> {
                     val id = existing.random(random)
                     val text = "edit ${counter++}"
-                    sim.items[id] = text
-                    sim.pending[id] = Pending(delete = false, text = text)
+                    val refs = someBlobs()
+                    sim.items[id] = text to refs
+                    sim.pending[id] = Pending(delete = false, text = text, refs = refs)
                 }
             }
         }
@@ -74,7 +80,7 @@ class ConvergenceTest {
                     if (change.delete) {
                         delete(space, id, null).copy(baseRev = base)
                     } else {
-                        put(space, id, text(change.text!!)).copy(baseRev = base)
+                        put(space, id, text(change.text!!)).copy(baseRev = base, blobRefs = change.refs.takeIf { it.isNotEmpty() })
                     }
                 }
                 var results = engine.push(sim.device.principal, mutations).results
@@ -112,7 +118,7 @@ class ConvergenceTest {
                     if (entity.deleted) {
                         sim.items.remove(entity.id)
                     } else {
-                        sim.items[entity.id] = entity.payload!!.jsonObject["text"]!!.jsonPrimitive.content
+                        sim.items[entity.id] = entity.payload!!.jsonObject["text"]!!.jsonPrimitive.content to entity.blobRefs.orEmpty()
                     }
                 }
                 sim.token = batch.token
@@ -147,6 +153,10 @@ class ConvergenceTest {
         for ((index, sim) in devices.withIndex()) {
             assertEquals(server.items, sim.items, "seed $seed: device ${index + 1} differs from the server")
         }
+        // The references the engine counts are exactly those of the live entities.
+        val expected = server.items.flatMap { (id, item) -> item.second.map { id to it } }.toSet()
+        assertEquals(expected, references(space), "seed $seed: entity_blobs differs from blob_refs")
+        for (hash in hashes) assertEquals(expected.count { it.second == hash }, blobs.links[hash] ?: 0, "seed $seed: links of $hash")
         assertTrue(counter > 0)
     }
 }

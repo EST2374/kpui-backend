@@ -8,10 +8,11 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 to B3, B5 and B6 have landed: the build, the server with `/healthz` and
+**Status:** B0 to B3 and B5 to B7 have landed: the build, the server with `/healthz` and
 `/readyz`, the test fixtures, the image, accounts, device sessions and invites, the sync engine,
 the notes and tasks collections, export and erasure of an account, the retention job, backups,
-and blobs with resumable uploads on the file system or S3. Next are B4 (the first slice, in
+blobs with resumable uploads on the file system or S3, and shared spaces with members, roles
+and invitations. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
@@ -52,6 +53,7 @@ core/              ids (UUIDv7), problem details                                
 db/                the database (SQLite: one writer and readers; PostgreSQL: one pool), Flyway  (B0)
 auth/              accounts, passwords, device sessions, tokens, rate limits                 (B1)
 sync/              the generic sync engine: entities, push, pull, tombstones, change events  (B2)
+                   and shared spaces: members, roles, invitations                            (B7)
 notes/             the notes and tasks collections: schemas, validation, limits              (B3)
 privacy/           export, erasure, retention jobs                                           (B5)
 blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)

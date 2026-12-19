@@ -368,7 +368,7 @@ public class Auth(
         // Every account has a personal space from the start; its data lives there (B2).
         val space = ids.next().toString()
         connection.update("INSERT INTO spaces (id, kind, name, created_at) VALUES (?, 'personal', 'Personal', ?)", space, createdAt)
-        connection.update("INSERT INTO space_members (space_id, account_id, role) VALUES (?, ?, 'owner')", space, account.id.toString())
+        connection.update("INSERT INTO space_members (space_id, account_id, role, joined_at) VALUES (?, ?, 'owner', ?)", space, account.id.toString(), createdAt)
         return account
     }
 

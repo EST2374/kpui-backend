@@ -37,8 +37,9 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    phase 2 (B12) so that content is not readable on the server.
 6. **Rights of the data subject.**
    - Access and portability (Art. 15, 20): `POST /api/v1/account/export` returns everything
-     stored for the account as a ZIP of JSON files, with every file and photo of its spaces
-     byte for byte. Three exports at once, then one a minute per device, since it reads
+     stored for the account as a ZIP of JSON files, with every item, file and photo of its
+     spaces (shared ones too) byte for byte, and the open invitations it made without their
+     tokens. Three exports at once, then one a minute per device, since it reads
      every item.
    - Rectification (Art. 16): every item can be edited from the apps; the display name and the
      device names through the account routes.
@@ -46,14 +47,16 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
      the spaces where it was the only member with all their entities, its sessions, its
      memberships and its remembered mutation results at once, in one transaction, not as
      tombstones; then the files and photos of those spaces and its uploads in progress from
-     the blob store. Its devices are signed out by it. Invites it made stay usable until they
-     expire but no longer name it. Backups age out within their retention (30 days by
+     the blob store. Its devices are signed out by it. A shared space it owned with others
+     passes to the member who has been in it longest, editors first; what it wrote in shared
+     spaces stays there, since it belongs to the space. Invites and invitations it made stay
+     usable until they expire but no longer name it. Backups age out within their retention (30 days by
      default); the privacy policy says so.
    - Every new kind of data is covered by export and erasure in the pull request that adds it:
      `privacy/Privacy.kt` is the one place both are put together, and `PrivacyTest` checks
      that nothing of an erased account is left in the tables that held it.
-7. **Retention.** Tombstones 180 days, remembered mutation results 30 days, expired sessions and
-   invites 30 days after expiry, files nothing refers to 7 days, uploads idle for 24 hours,
+7. **Retention.** Tombstones 180 days, remembered mutation results 30 days, expired sessions,
+   invites and space invitations 30 days after expiry, files nothing refers to 7 days, uploads idle for 24 hours,
    logs 14 days, backups 30 days. The first four are settings (`kpui.retention`,
    `KPUI_RETENTION_*`); they and idle uploads are enforced by a job in the server that runs at
    start and then daily (`privacy/Retention.kt`). Logs and backups are kept by the host, and
@@ -73,7 +76,8 @@ account is deleted.
 | Device sessions (`sessions`) | the name and platform the device gave, creation time, the day last seen, SHA-256 hashes of its tokens, expiry and sign-out times | until 30 days after sign-out or expiry |
 | Used refresh tokens (`used_refresh_tokens`) | SHA-256 hashes, to detect a stolen token used twice | as long as a refresh token is valid (90 days) |
 | Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
-| Spaces and memberships | id, kind, name, creation time; who is a member with which role | until erasure of the last member |
+| Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |
+| Space invitations (`space_invitations`) | SHA-256 hash of the token, space, role, who made it, creation and expiry times | until used or withdrawn, or 30 days after expiry |
 | Entities (`entities`) | the items of the apps (notes, tasks, folders, lists), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |

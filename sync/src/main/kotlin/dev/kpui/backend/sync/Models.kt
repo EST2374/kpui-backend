@@ -125,6 +125,75 @@ public data class PushResponse(val results: List<MutationResult>)
 @Serializable
 public data class ChangeEvent(val spaceId: String, val seq: Long)
 
+/** `SpaceEvent`: the account's membership of [spaceId] changed (joined, left, removed, role, deleted). */
+@Serializable
+public data class SpaceEvent(val spaceId: String)
+
+/** A membership change, for the events streams of [accountIds]. */
+public data class MembershipEvent(val accountIds: Set<String>, val spaceId: String)
+
+/** `NewSpace` and `SpaceUpdate`. */
+@Serializable
+public data class SpaceName(val name: String)
+
+/** `Member`: an account in a space, as the other members see it. */
+@Serializable
+public data class Member(val accountId: String, val username: String, val displayName: String, val role: String, val joinedAt: String)
+
+/** `MemberList`. */
+@Serializable
+public data class MemberList(val items: List<Member>)
+
+/** `MemberUpdate`. */
+@Serializable
+public data class MemberUpdate(val role: String)
+
+/** `NewInvitation`. */
+@Serializable
+public data class NewInvitation(val role: String)
+
+/** `SpaceInvitation`; [token] only in the answer that made it. */
+@Serializable
+public data class SpaceInvitation(
+    val id: String,
+    val spaceId: String,
+    val role: String,
+    val createdAt: String,
+    val expiresAt: String,
+    val createdBy: String? = null,
+    val token: String? = null,
+) {
+    override fun toString(): String = "SpaceInvitation(id=$id, spaceId=$spaceId, role=$role)"
+}
+
+/** `InvitationList`. */
+@Serializable
+public data class InvitationList(val items: List<SpaceInvitation>)
+
+/** `JoinSpace`: the token of an invitation. */
+@Serializable
+public data class JoinSpace(val token: String) {
+    override fun toString(): String = "JoinSpace"
+}
+
+/** The problem codes of shared spaces (B7). */
+public object SpaceCodes {
+    /** The personal space cannot be shared, left or deleted. */
+    public const val PERSONAL_SPACE: String = "spaces.personal_space"
+
+    /** The owner cannot leave or step down without handing the space to another member. */
+    public const val OWNER_REQUIRED: String = "spaces.owner_required"
+
+    /** The invitation is unknown, used or expired. */
+    public const val INVITATION_INVALID: String = "spaces.invitation_invalid"
+
+    /** The account is in the space already. */
+    public const val ALREADY_MEMBER: String = "spaces.already_member"
+
+    /** The space has as many members as it may. */
+    public const val FULL: String = "spaces.full"
+}
+
 /** A remembered result of a device's mutation, as the export lists it. */
 @Serializable
 public data class RememberedResult(val deviceId: String, val createdAt: String, val result: MutationResult)

@@ -6,8 +6,8 @@ without Google. Built to run in a family's home or on a small server in the EU, 
 third parties and the GDPR in mind.
 
 **Status: early.** Accounts and devices, the sync engine with notes and tasks, export and
-erasure of an account, retention, backups, and files with resumable uploads on disk or in S3
-work (roadmap B0 to B3, B5 and B6). The apps' first slice (B4) is next, in kpui.
+erasure of an account, retention, backups, files with resumable uploads on disk or in S3, and
+spaces shared with the family work (roadmap B0 to B3 and B5 to B7). The apps' first slice (B4) is next, in kpui.
 
 ```bash
 docker compose -f deploy/compose.yaml up --build

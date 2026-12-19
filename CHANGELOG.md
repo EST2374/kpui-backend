@@ -5,6 +5,18 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B7: shared spaces for a family (`sync/Spaces.kt`): spaces with one owner, editors and
+  viewers, at most 50 members; invitations as single-use tokens stored as hashes, valid 7 days
+  and withdrawn by the owner; leaving, removing members, handing a space over, renaming and
+  deleting it with everything in it; `event: spaces` on the events stream when a membership
+  changes; on erasure a space passes to the member who has been in it longest, editors first;
+  invitations in the export and purged by the retention job 30 days after expiry. Migration
+  `V5__shared_spaces` (`space_members.joined_at`, `space_invitations`). No new dependencies.
+- Contract 0.3.0: the `spaces` operations `createSpace`, `getSpace`, `renameSpace`,
+  `deleteSpace`, `listMembers`, `changeMemberRole`, `removeMember`, `createInvitation`,
+  `listInvitations`, `revokeInvitation`, `joinSpace`, the `spaces` event of `streamEvents`,
+  and the problem codes `spaces.*`.
+
 - B6: blobs (module `blobs`): the bytes of files and photos, named by their SHA-256 within a
   space, in a `BlobStore` on the file system or in S3 (its own Signature Version 4 client on
   the JDK's HTTP client, tested against SeaweedFS); resumable uploads in the style of tus 1.0

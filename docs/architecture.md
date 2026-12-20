@@ -100,8 +100,22 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
 - **The first account** comes from a setup token that the server prints at every start while
   no account exists (valid a day, replaced at the next start), or from
   `kpui-backend admin create-user`.
-- **Later (B11):** passkeys (WebAuthn) as a second way to sign in, adding a device by scanning
-  a QR code on a signed-in one, TOTP, and API tokens with scopes for scripts. Passwords stay,
+- **Adding a device by QR code (B11):** a signed-in device asks for a code
+  (`POST /api/v1/devices/link`) and shows it with the server's address as a QR code; the new
+  device trades it for a session of the same account (`POST /api/v1/auth/link`). A code is 256
+  random bits stored as a hash, used once, valid two minutes, and only while the device that
+  showed it is signed in; a new code replaces that device's earlier one. Wrong codes count
+  against the client address like failed sign-ins.
+- **API tokens (B11)** for scripts: made by a device with the password again, named, with
+  scopes (`sync:read`, `sync:write`) and an expiry of at most a year, at most 50 per account.
+  A token is a row of `sessions` of kind `token`, so that what refers to sessions (mutation
+  results, the device that changed an entity) works for scripts, and revoking, retention and
+  erasure need nothing new. Routes say which tokens they take (`TokenAccess`): reading data
+  needs `sync:read`, changing it `sync:write`, reading the account any token; everything that
+  manages the account, its devices and tokens, push, export, erasure and managing spaces needs
+  a device (403 `auth.scope_missing`). Tokens start with `kpui_pat_` so that secret scanners
+  can tell them.
+- **Later (B11):** passkeys (WebAuthn) as a second way to sign in, and TOTP. Passwords stay,
   because phones without Google's services may have no passkey provider.
 
 ## Sync

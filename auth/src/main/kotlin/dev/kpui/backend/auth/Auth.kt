@@ -25,10 +25,19 @@ public data class AuthConfig(
     val refreshTtl: Duration = Duration.ofDays(90),
     val inviteTtl: Duration = Duration.ofDays(7),
     val setupTtl: Duration = Duration.ofDays(1),
+    /** How long the code of a device link (the QR code) may be used. */
+    val linkTtl: Duration = Duration.ofMinutes(2),
 )
 
-/** Who a request comes from: the account and its device session. */
-public data class Principal(val accountId: UUID, val sessionId: UUID)
+/**
+ * Who a request comes from: the account and its device session. [scopes] is null for a device,
+ * which may do everything, and the scopes of the token for an API token (whose id is then
+ * [sessionId]).
+ */
+public data class Principal(val accountId: UUID, val sessionId: UUID, val scopes: Set<String>? = null) {
+    /** Whether the request comes from an API token rather than a device. */
+    val isApiToken: Boolean get() = scopes != null
+}
 
 /** The problem codes of authentication (the contract's `Problem.code`). */
 public object AuthCodes {
@@ -49,6 +58,15 @@ public object AuthCodes {
 
     /** The password given to confirm a step was wrong. */
     public const val PASSWORD_MISMATCH: String = "auth.password_mismatch"
+
+    /** An API token without the scope the route needs, or on a route only devices may use. */
+    public const val SCOPE_MISSING: String = "auth.scope_missing"
+
+    /** The account has [Auth.MAX_API_TOKENS] API tokens already. */
+    public const val TOO_MANY_TOKENS: String = "auth.too_many_tokens"
+
+    /** The code of a device link is unknown, used or expired. */
+    public const val LINK_INVALID: String = "auth.link_invalid"
 }
 
 /** An account as the database has it. */
@@ -142,13 +160,15 @@ public class Auth(
         val session = db.read { findSession(it, "access_hash", Tokens.hash(accessToken)) }
             ?: throw unauthorized(AuthCodes.INVALID_CREDENTIALS, "The access token is not valid. Sign in again.")
         if (session.revokedAt != null) throw unauthorized(AuthCodes.SESSION_REVOKED, "This device was signed out.")
-        if (session.accessExpiresAt <= now()) throw unauthorized(AuthCodes.TOKEN_EXPIRED, "The access token expired. Refresh it.")
+        if (session.accessExpiresAt <= now()) {
+            throw unauthorized(AuthCodes.TOKEN_EXPIRED, if (session.scopes != null) "The API token expired. Make a new one." else "The access token expired. Refresh it.")
+        }
         val today = today()
         // One write a day per device at most: the day is all that is kept (data minimisation).
         if (session.lastSeenOn != today) {
             db.write { it.update("UPDATE sessions SET last_seen_on = ? WHERE id = ?", today, session.id.toString()) }
         }
-        return Principal(session.accountId, session.id)
+        return Principal(session.accountId, session.id, session.scopes)
     }
 
     /** Whether the device session of [principal] still may act (not revoked, not expired). */
@@ -172,7 +192,7 @@ public class Auth(
         val after = cursor?.let(::decodeCursor) ?: ""
         val rows = db.read { connection ->
             connection.queryList(
-                "SELECT * FROM sessions WHERE account_id = ? AND revoked_at IS NULL AND id > ? ORDER BY id LIMIT ?",
+                "SELECT * FROM sessions WHERE account_id = ? AND kind = 'device' AND revoked_at IS NULL AND id > ? ORDER BY id LIMIT ?",
                 principal.accountId.toString(), after, limit + 1,
             ) { sessionRow(it) }
         }
@@ -221,8 +241,8 @@ public class Auth(
      */
     public suspend fun exportData(principal: Principal): AccountExport = db.read { connection ->
         val account = accountById(connection, principal.accountId) ?: throw unauthorized(AuthCodes.SESSION_REVOKED, "The account no longer exists.")
-        val devices = connection.queryList("SELECT * FROM sessions WHERE account_id = ? ORDER BY id", account.id.toString()) { row ->
-            val session = sessionRow(row)
+        val sessions = connection.queryList("SELECT * FROM sessions WHERE account_id = ? ORDER BY id", account.id.toString()) { sessionRow(it) }
+        val devices = sessions.filter { it.scopes == null }.map { session ->
             ExportedDevice(
                 id = session.id.toString(),
                 name = session.name,
@@ -243,7 +263,11 @@ public class Auth(
                 usedAt = row.getLongOrNull("used_at")?.let { Instant.ofEpochMilli(it).toString() },
             )
         }
-        AccountExport(view(connection, account), devices, invites)
+        val tokens = sessions.filter { it.scopes != null }.map { session ->
+            val view = session.tokenView()
+            ExportedApiToken(view.id, view.name, view.scopes, view.createdAt, view.expiresAt, view.lastUsedOn, session.revokedAt?.let { Instant.ofEpochMilli(it).toString() })
+        }
+        AccountExport(view(connection, account), devices, invites, tokens)
     }
 
     /**
@@ -266,7 +290,105 @@ public class Auth(
         val usedBefore = clock.instant().minus(config.refreshTtl).toEpochMilli()
         connection.update("DELETE FROM used_refresh_tokens WHERE used_at < ?", usedBefore) +
             connection.update("DELETE FROM sessions WHERE revoked_at < ? OR refresh_expires_at < ?", cutoff, cutoff) +
-            connection.update("DELETE FROM invites WHERE expires_at < ? OR used_at < ?", cutoff, cutoff)
+            connection.update("DELETE FROM invites WHERE expires_at < ? OR used_at < ?", cutoff, cutoff) +
+            // A link's code is good for minutes; nothing about it is worth keeping after.
+            connection.update("DELETE FROM device_links WHERE expires_at <= ?", now())
+    }
+
+    // ---- API tokens ----
+
+    /**
+     * Makes an API token for [principal]'s account (a device, never another token) with
+     * [request]'s scopes, valid for its days. The password is asked again, since the token
+     * outlives the device's sessions: a wrong one is a 403 with `auth.password_mismatch`.
+     */
+    public suspend fun createApiToken(principal: Principal, request: ApiTokenCreate): NewApiToken {
+        if (!checkPassword(principal, request.password)) throw passwordMismatch()
+        val token = TOKEN_PREFIX + Tokens.next()
+        val now = clock.instant()
+        val expires = now.plus(Duration.ofDays(request.expiresInDays.toLong())).toEpochMilli()
+        val scopes = request.scopes.toSortedSet()
+        val id = ids.next()
+        val row = db.write { connection ->
+            val count = connection.queryOne(
+                "SELECT COUNT(*) FROM sessions WHERE account_id = ? AND kind = 'token' AND revoked_at IS NULL AND refresh_expires_at > ?",
+                principal.accountId.toString(), now.toEpochMilli(),
+            ) { it.getInt(1) } ?: 0
+            if (count >= MAX_API_TOKENS) {
+                throw ProblemException(
+                    Problem(title = "Too many API tokens", status = 409, code = AuthCodes.TOO_MANY_TOKENS, detail = "An account has at most $MAX_API_TOKENS API tokens; delete one first."),
+                )
+            }
+            connection.update(
+                """INSERT INTO sessions (id, account_id, name, platform, created_at, last_seen_on, access_hash, access_expires_at, refresh_hash, refresh_expires_at, kind, scopes)
+                   VALUES (?, ?, ?, 'other', ?, ?, ?, ?, ?, ?, 'token', ?)""",
+                id.toString(), principal.accountId.toString(), request.name, now.toEpochMilli(), today(),
+                Tokens.hash(token), expires, "token-$id", expires, scopes.joinToString(" "),
+            )
+            ownSession(connection, principal, id, TOKEN)
+        }
+        return NewApiToken(token, row.tokenView())
+    }
+
+    /** The account's API tokens that are not deleted, expired ones included until they are purged. */
+    public suspend fun apiTokens(principal: Principal): ApiTokenList = db.read { connection ->
+        ApiTokenList(
+            connection.queryList(
+                "SELECT * FROM sessions WHERE account_id = ? AND kind = 'token' AND revoked_at IS NULL ORDER BY id",
+                principal.accountId.toString(),
+            ) { sessionRow(it).tokenView() },
+        )
+    }
+
+    /** Deletes an API token of the account; it stops working at once. */
+    public suspend fun revokeApiToken(principal: Principal, tokenId: UUID) {
+        db.write { connection ->
+            ownSession(connection, principal, tokenId, TOKEN)
+            revoke(connection, tokenId)
+        }
+    }
+
+    // ---- adding a device by QR code ----
+
+    /**
+     * A code that signs a new device in to [principal]'s account once, within
+     * [AuthConfig.linkTtl]. The device that asks shows it as a QR code; a new code replaces the
+     * device's earlier one, so at most one is open per device.
+     */
+    public suspend fun createDeviceLink(principal: Principal): DeviceLinkView {
+        val code = Tokens.next()
+        val now = now()
+        val expires = now + config.linkTtl.toMillis()
+        db.write { connection ->
+            connection.update("DELETE FROM device_links WHERE created_by = ?", principal.sessionId.toString())
+            connection.update(
+                "INSERT INTO device_links (code_hash, account_id, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+                Tokens.hash(code), principal.accountId.toString(), principal.sessionId.toString(), now, expires,
+            )
+        }
+        return DeviceLinkView(code, Instant.ofEpochMilli(expires).toString())
+    }
+
+    /**
+     * Signs [device] in with the code of a device link, which is used up by it. The device that
+     * showed the code must still be signed in: signing it out withdraws its code.
+     */
+    public suspend fun link(code: String, device: DeviceInfo): SessionView {
+        val hash = Tokens.hash(code)
+        return db.write { connection ->
+            val accountId = connection.queryOne(
+                """SELECT l.account_id FROM device_links l JOIN sessions s ON s.id = l.created_by
+                   WHERE l.code_hash = ? AND l.expires_at > ? AND s.revoked_at IS NULL AND s.refresh_expires_at > ?""",
+                hash, now(), now(),
+            ) { UUID.fromString(it.getString(1)) }
+            // Deleted whether it was good or not: a code is tried once.
+            val deleted = connection.update("DELETE FROM device_links WHERE code_hash = ?", hash)
+            val account = accountId?.takeIf { deleted == 1 }?.let { accountById(connection, it) }
+                ?: return@write null
+            createSession(connection, account, device)
+        } ?: throw ProblemException(
+            Problem(title = "Invalid code", status = 403, code = AuthCodes.LINK_INVALID, detail = "The code is unknown, used or expired. Show a new one."),
+        )
     }
 
     // ---- administration ----
@@ -388,11 +510,13 @@ public class Auth(
         connection.update("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now(), sessionId.toString())
     }
 
-    private fun ownSession(connection: Connection, principal: Principal, deviceId: UUID): SessionRow =
+    private fun ownSession(connection: Connection, principal: Principal, deviceId: UUID, kind: String = DEVICE): SessionRow =
         connection.queryOne(
-            "SELECT * FROM sessions WHERE id = ? AND account_id = ? AND revoked_at IS NULL",
-            deviceId.toString(), principal.accountId.toString(),
-        ) { sessionRow(it) } ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No such device."))
+            "SELECT * FROM sessions WHERE id = ? AND account_id = ? AND kind = ? AND revoked_at IS NULL",
+            deviceId.toString(), principal.accountId.toString(), kind,
+        ) { sessionRow(it) } ?: throw ProblemException(
+            Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = if (kind == DEVICE) "No such device." else "No such API token."),
+        )
 
     private fun findAccount(connection: Connection, username: String): AccountRecord? =
         connection.queryOne("SELECT * FROM accounts WHERE username = ?", username) { accountRow(it) }
@@ -435,7 +559,17 @@ public class Auth(
         val accessExpiresAt: Long,
         val refreshExpiresAt: Long,
         val revokedAt: Long?,
+        val scopes: Set<String>? = null,
     ) {
+        fun tokenView() = ApiTokenView(
+            id = id.toString(),
+            name = name,
+            scopes = scopes.orEmpty().sorted(),
+            createdAt = Instant.ofEpochMilli(createdAt).toString(),
+            expiresAt = Instant.ofEpochMilli(accessExpiresAt).toString(),
+            lastUsedOn = lastSeenOn,
+        )
+
         fun view(principal: Principal) = DeviceView(
             id = id.toString(),
             name = name,
@@ -461,6 +595,7 @@ public class Auth(
         accessExpiresAt = row.getLong("access_expires_at"),
         refreshExpiresAt = row.getLong("refresh_expires_at"),
         revokedAt = row.getLongOrNull("revoked_at"),
+        scopes = if (row.getString("kind") == TOKEN) row.getString("scopes").orEmpty().split(' ').filter { it.isNotEmpty() }.toSet() else null,
     )
 
     private fun accountRow(row: ResultSet) = AccountRecord(
@@ -477,6 +612,26 @@ public class Auth(
 
         /** The shortest password (`RegisterRequest.password`). */
         public const val MIN_PASSWORD: Int = 10
+
+        /** The most API tokens an account may have at once (not deleted, not expired). */
+        public const val MAX_API_TOKENS: Int = 50
+
+        /** The longest an API token lives (`ApiTokenCreate.expires_in_days`). */
+        public const val MAX_API_TOKEN_DAYS: Int = 365
+
+        /**
+         * What every API token starts with, so that secret scanners and people can tell one
+         * from a device's token; the rest is a [Tokens.next].
+         */
+        public const val TOKEN_PREFIX: String = "kpui_pat_"
+
+        private const val DEVICE = "device"
+        private const val TOKEN = "token"
+
+        /** The 403 of a password confirmation that did not match. */
+        public fun passwordMismatch(): ProblemException = ProblemException(
+            Problem(title = "Wrong password", status = 403, code = AuthCodes.PASSWORD_MISMATCH, detail = "The password does not match the account."),
+        )
 
         private fun refreshDetail(code: String) = when (code) {
             AuthCodes.SESSION_REVOKED -> "This device was signed out. Sign in again."
@@ -524,6 +679,9 @@ public class AuthLimits(clock: Clock) {
 
     /** Failed registrations (wrong invites, taken usernames) per client address. */
     public val registerPerAddress: FailureLimiter = FailureLimiter(clock, freeFailures = 10)
+
+    /** Failed device links (wrong or used codes) per client address. */
+    public val linkPerAddress: FailureLimiter = FailureLimiter(clock, freeFailures = 10)
 
     /** Failed refreshes per client address. */
     public val refreshPerAddress: FailureLimiter = FailureLimiter(clock, freeFailures = 20)

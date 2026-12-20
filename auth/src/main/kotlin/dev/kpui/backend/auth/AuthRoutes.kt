@@ -29,19 +29,58 @@ private val PrincipalKey = AttributeKey<Principal>("kpui.principal")
 public val ApplicationCall.principal: Principal
     get() = attributes.getOrNull(PrincipalKey) ?: error("principal read outside an authenticated route")
 
+/**
+ * Which API tokens a group of routes takes (docs/architecture.md, "Authentication and
+ * devices"). Devices may use every route; an API token needs [read] for `GET` and `HEAD` and
+ * [write] for every other method. A null scope means that no token may do it, so
+ * [DEVICES_ONLY], the default, keeps tokens away from everything that manages the account.
+ */
+public class TokenAccess private constructor(
+    private val read: String?,
+    private val write: String?,
+    private val anyToken: Boolean,
+) {
+    /** The scope an API token needs for [method], or null if no token may use the route. */
+    internal fun allows(method: String, scopes: Set<String>): Boolean {
+        if (anyToken) return true
+        val needed = if (method == "GET" || method == "HEAD") read else write
+        return needed != null && needed in scopes
+    }
+
+    public companion object {
+        /** Devices only: the account, its devices, tokens, push, export and erasure. */
+        public val DEVICES_ONLY: TokenAccess = TokenAccess(null, null, anyToken = false)
+
+        /** Every API token, whatever its scopes (reading the account, which names its personal space). */
+        public val ANY_TOKEN: TokenAccess = TokenAccess(null, null, anyToken = true)
+
+        /** API tokens with [read] for reading, and with [write] (if any token may) for changing. */
+        public fun scoped(read: String, write: String?): TokenAccess = TokenAccess(read, write, anyToken = false)
+    }
+}
+
 private class AuthenticationConfig {
     lateinit var auth: Auth
     var limitPerSession: Boolean = false
+    var tokens: TokenAccess = TokenAccess.DEVICES_ONLY
 }
 
 private val Authentication = createRouteScopedPlugin("KpuiAuthentication", ::AuthenticationConfig) {
     val auth = pluginConfig.auth
     val limited = pluginConfig.limitPerSession
+    val tokens = pluginConfig.tokens
     onCall { call ->
         val header = call.request.headers[HttpHeaders.Authorization]
         val token = header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
         if (token.isNullOrEmpty()) throw Auth.unauthorized(AuthCodes.INVALID_CREDENTIALS, "This route needs an access token.")
         val principal = auth.authenticate(token)
+        val scopes = principal.scopes
+        if (scopes != null && !tokens.allows(call.request.local.method.value, scopes)) {
+            throw ProblemException(
+                Problem(title = "Forbidden", status = 403, code = AuthCodes.SCOPE_MISSING, detail = "This API token may not do this; it needs another scope, or a signed-in device."),
+                headers = mapOf("WWW-Authenticate" to "Bearer error=\"insufficient_scope\""),
+            )
+        }
         if (limited) auth.limits.perSession.take(principal.sessionId.toString())?.let { throw rateLimited(it) }
         call.attributes.put(PrincipalKey, principal)
     }
@@ -50,9 +89,15 @@ private val Authentication = createRouteScopedPlugin("KpuiAuthentication", ::Aut
 /**
  * Routes inside [build] need a valid access token (`Authorization: Bearer ...`); they read who
  * called with [principal]. With [limitPerSession], each device session also gets
- * [AuthLimits.perSession]; only routes whose contract documents a 429 may set it.
+ * [AuthLimits.perSession]; only routes whose contract documents a 429 may set it. [tokens] says
+ * which API tokens may call them (none by default).
  */
-public fun Route.authenticated(auth: Auth, limitPerSession: Boolean = false, build: Route.() -> Unit): Route {
+public fun Route.authenticated(
+    auth: Auth,
+    limitPerSession: Boolean = false,
+    tokens: TokenAccess = TokenAccess.DEVICES_ONLY,
+    build: Route.() -> Unit,
+): Route {
     // A child route of its own, so that the plugin applies to [build]'s routes only.
     val child = createChild(object : io.ktor.server.routing.RouteSelector() {
         override suspend fun evaluate(context: io.ktor.server.routing.RoutingResolveContext, segmentIndex: Int) =
@@ -63,6 +108,7 @@ public fun Route.authenticated(auth: Auth, limitPerSession: Boolean = false, bui
     child.install(Authentication) {
         this.auth = auth
         this.limitPerSession = limitPerSession
+        this.tokens = tokens
     }
     child.build()
     return child
@@ -87,7 +133,7 @@ public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String {
 }
 
 /**
- * The routes of the contract's `auth`, `account` and `devices` tags. [trustForwarded] says
+ * The routes of the contract's `auth`, `account`, `devices` and `tokens` tags. [trustForwarded] says
  * whether a reverse proxy in front sets `X-Forwarded-For` (see [clientAddress]).
  */
 public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
@@ -147,14 +193,32 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             }
             call.respond(session)
         }
+        post("/auth/link") {
+            val request = call.receive<LinkRequest>()
+            validate {
+                length("code", request.code, 1, 256)
+                device(request.device)
+            }
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            limits.linkPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
+            val session = try {
+                auth.link(request.code, request.device)
+            } catch (e: ProblemException) {
+                limits.linkPerAddress.failed(address)
+                throw e
+            }
+            call.respond(session)
+        }
 
+        authenticated(auth, tokens = TokenAccess.ANY_TOKEN) {
+            get("/account") {
+                call.respond(auth.account(call.principal))
+            }
+        }
         authenticated(auth) {
             post("/auth/logout") {
                 auth.logout(call.principal)
                 call.respond(HttpStatusCode.NoContent)
-            }
-            get("/account") {
-                call.respond(auth.account(call.principal))
             }
             get("/devices") {
                 val limit = call.limitParameter()
@@ -175,6 +239,38 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 auth.revokeDevice(call.principal, call.deviceId())
                 call.respond(HttpStatusCode.NoContent)
             }
+            post("/devices/link") {
+                call.respond(HttpStatusCode.Created, auth.createDeviceLink(call.principal))
+            }
+            get("/tokens") {
+                call.respond(auth.apiTokens(call.principal))
+            }
+            post("/tokens") {
+                val principal = call.principal
+                val request = call.receive<ApiTokenCreate>()
+                validate {
+                    length("name", request.name, 1, 64)
+                    check("scopes", request.scopes.isNotEmpty() && request.scopes.all { it in Scopes.ALL }) {
+                        "must name one or more of ${Scopes.ALL.joinToString()}"
+                    }
+                    check("expires_in_days", request.expiresInDays in 1..Auth.MAX_API_TOKEN_DAYS) { "must be from 1 to ${Auth.MAX_API_TOKEN_DAYS}" }
+                    length("password", request.password, 1, 1024)
+                }
+                // A wrong password counts as a failed sign-in of the account, as for erasure.
+                val key = "user:" + (auth.username(principal) ?: principal.accountId.toString())
+                limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
+                val created = try {
+                    auth.createApiToken(principal, request)
+                } catch (e: ProblemException) {
+                    if (e.problem.code == AuthCodes.PASSWORD_MISMATCH) limits.loginPerUsername.failed(key)
+                    throw e
+                }
+                call.respond(HttpStatusCode.Created, created)
+            }
+            delete("/tokens/{token_id}") {
+                auth.revokeApiToken(call.principal, call.pathId("token_id", "No such API token."))
+                call.respond(HttpStatusCode.NoContent)
+            }
         }
     }
 }
@@ -185,13 +281,16 @@ private fun Validation.device(device: DeviceInfo) {
 }
 
 /** The device of the path; an id that is not a UUID names no device, so it is a 404. */
-private fun ApplicationCall.deviceId(): UUID = parameters["device_id"]?.let {
+private fun ApplicationCall.deviceId(): UUID = pathId("device_id", "No such device.")
+
+/** The id in the path parameter [name], or a 404 with [detail] if it is not a UUID. */
+private fun ApplicationCall.pathId(name: String, detail: String): UUID = parameters[name]?.let {
     try {
         UUID.fromString(it)
     } catch (_: IllegalArgumentException) {
         null
     }
-} ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No such device."))
+} ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = detail))
 
 /** The `limit` query parameter of a list (the contract's `Limit`): 1 to 500, 100 if absent. */
 public fun ApplicationCall.limitParameter(default: Int = 100, max: Int = 500): Int {

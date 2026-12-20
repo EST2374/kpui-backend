@@ -5,6 +5,20 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B11, first part: API tokens and adding a device by QR code. A device makes an API token for
+  a script with the password again (`POST /api/v1/tokens`): named, with the scopes `sync:read`
+  and `sync:write`, valid 1 to 365 days, at most 50 per account, shown once and stored as a
+  hash; tokens are sessions of kind `token`, listed and deleted under `/api/v1/tokens`, kept
+  out of the device list, and in the export without the secret. Routes declare which tokens
+  they take (`TokenAccess`); all others answer 403 `auth.scope_missing`. A signed-in device
+  shows a code as a QR code (`POST /api/v1/devices/link`, valid two minutes, single use) that
+  signs a new device in to the same account (`POST /api/v1/auth/link`, limited per client
+  address). Migration `V7__api_tokens_and_device_links`. No new dependencies.
+- Contract 0.5.0: `linkDevice`, `createDeviceLink`, `listApiTokens`, `createApiToken`,
+  `deleteApiToken`, the `tokens` tag, 403 on every authenticated operation that an API token
+  may be refused, and the problem codes `auth.scope_missing`, `auth.too_many_tokens` and
+  `auth.link_invalid`.
+
 - B10: push without Google (module `push`): a device registers the endpoint its UnifiedPush
   distributor gave it (`PUT /api/v1/devices/current/push`), and the server posts a message
   there when a space the device reads changes and the device has no events stream open, at

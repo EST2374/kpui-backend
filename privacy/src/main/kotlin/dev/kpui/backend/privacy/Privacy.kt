@@ -90,7 +90,7 @@ public class Privacy(
      */
     public suspend fun erase(principal: Principal, password: String) {
         if (!auth.checkPassword(principal, password)) {
-            throw ProblemException(Problem(title = "Wrong password", status = 403, code = AuthCodes.PASSWORD_MISMATCH, detail = "The password does not match the account."))
+            throw Auth.passwordMismatch()
         }
         val erased = db.write { connection ->
             sync.eraseSpacesOf(connection, principal.accountId).also {

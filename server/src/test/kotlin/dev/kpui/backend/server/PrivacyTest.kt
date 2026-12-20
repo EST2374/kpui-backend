@@ -100,6 +100,13 @@ class PrivacyTest {
         val bob = signIn("bob")
         note(alice, "Alice's")
         note(bob, "Bob's")
+        // A script's token and an open device link of Alice's go with her too.
+        client.post("/api/v1/tokens") {
+            bearerAuth(alice.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"Backup","scopes":["sync:read"],"expires_in_days":30,"password":"alice-password"}""")
+        }
+        client.post("/api/v1/devices/link") { bearerAuth(alice.accessToken) }
 
         val wrong = erase(alice, "not-the-password")
         assertEquals(HttpStatusCode.Forbidden, wrong.status)
@@ -108,12 +115,12 @@ class PrivacyTest {
         assertEquals(HttpStatusCode.NoContent, erase(alice, "alice-password").status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/account") { bearerAuth(alicePhone.accessToken) }.status, "every device is out")
         val left = db.read { connection ->
-            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results").associateWith { table ->
+            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results", "device_links").associateWith { table ->
                 connection.queryOne("SELECT COUNT(*) FROM $table") { it.getInt(1) }
             }
         }
         // Only Bob is left: his account, session, space, membership, note and its result.
-        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1), left)
+        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1, "device_links" to 0), left)
         assertEquals(HttpStatusCode.OK, client.get("/api/v1/account") { bearerAuth(bob.accessToken) }.status)
     }
 

@@ -1,5 +1,6 @@
 package dev.kpui.backend.privacy
 
+import dev.kpui.backend.auth.AccountData
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.blobs.Blobs
 import dev.kpui.backend.sync.Spaces
@@ -44,6 +45,8 @@ public class Retention(
     private val blobs: Blobs? = null,
     /** Shared spaces, whose expired invitations go with the other expired invites. */
     private val spaces: Spaces? = null,
+    /** The feature modules with tables of their own; what they no longer need counts as expired. */
+    private val parts: List<AccountData> = emptyList(),
 ) {
     private val log = LoggerFactory.getLogger(Retention::class.java)
 
@@ -53,7 +56,9 @@ public class Retention(
         return RetentionResult(
             tombstones = sync.purgeTombstones(now.minus(config.tombstones)),
             mutationResults = sync.forgetMutationResults(now.minus(config.mutationResults)),
-            expired = auth.purgeExpired(now.minus(config.expired)) + (spaces?.purgeExpiredInvitations(now.minus(config.expired)) ?: 0),
+            // The modules first: they tell by its session that a row is over, and the next line deletes sessions.
+            expired = parts.sumOf { it.purge(now.minus(config.expired)) } +
+                auth.purgeExpired(now.minus(config.expired)) + (spaces?.purgeExpiredInvitations(now.minus(config.expired)) ?: 0),
             blobs = blobs?.collect(now.minus(config.unreferencedBlobs)) ?: 0,
             uploads = blobs?.expireUploads(now) ?: 0,
         )

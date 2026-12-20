@@ -132,6 +132,19 @@ public data class SpaceEvent(val spaceId: String)
 /** A membership change, for the events streams of [accountIds]. */
 public data class MembershipEvent(val accountIds: Set<String>, val spaceId: String)
 
+/**
+ * Told of what the events streams tell open apps, for the modules that reach devices another
+ * way (push, B10). Called right after the change is committed, on the thread that made it: an
+ * implementation only takes note and returns.
+ */
+public interface SyncListener {
+    /** An entity of [spaceId] changed; [byDevice] is the device session that pushed it. */
+    public fun changed(spaceId: String, byDevice: String?)
+
+    /** The membership of [accountIds] in [spaceId] changed, or the space was renamed or deleted. */
+    public fun membershipChanged(accountIds: Set<String>, spaceId: String)
+}
+
 /** `NewSpace` and `SpaceUpdate`. */
 @Serializable
 public data class SpaceName(val name: String)

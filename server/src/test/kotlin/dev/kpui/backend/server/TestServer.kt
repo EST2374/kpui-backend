@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.testing.TestClock
 import dev.kpui.backend.testing.TestDatabases
@@ -38,11 +39,12 @@ fun serverTest(
     collections: Collections = Collections(NotesCollections.all),
     eventsHeartbeat: Duration = 25.seconds,
     blobsConfig: BlobsConfig = BlobsConfig(),
+    pushConfig: PushConfig = PushConfig(),
     block: suspend ServerTest.() -> Unit,
 ) {
     TestDatabases.open().use { db ->
         val clock = TestClock()
-        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig)
+        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig)
         testApplication {
             application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()

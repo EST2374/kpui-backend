@@ -26,7 +26,8 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    spaces are private; link previews, read receipts and anything that tells others about the
    user are off by default where they exist.
 3. **No third parties.** The server makes no outgoing request except to push endpoints that
-   the user's own devices registered, and to the S3 store the operator configured for blobs. No analytics, no crash reporting service, no CDN, no
+   the user's own devices registered (messages that say only that something changed, encrypted
+   for the device when it gave keys), and to the S3 store the operator configured for blobs. No analytics, no crash reporting service, no CDN, no
    fonts or scripts from elsewhere. A test fails when the server opens any other connection.
 4. **Logs.** No content, no payloads, no tokens, no passwords, no full IP addresses (the last
    octet of IPv4 and the last 80 bits of IPv6 are dropped if an address is logged at all).
@@ -56,7 +57,8 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
      `privacy/Privacy.kt` is the one place both are put together, and `PrivacyTest` checks
      that nothing of an erased account is left in the tables that held it.
 7. **Retention.** Tombstones 180 days, remembered mutation results 30 days, expired sessions,
-   invites and space invitations 30 days after expiry, files nothing refers to 7 days, uploads idle for 24 hours,
+   invites and space invitations 30 days after expiry, push endpoints 30 days after they began
+   to fail (at once when their device signs out), files nothing refers to 7 days, uploads idle for 24 hours,
    logs 14 days, backups 30 days. The first four are settings (`kpui.retention`,
    `KPUI_RETENTION_*`); they and idle uploads are enforced by a job in the server that runs at
    start and then daily (`privacy/Retention.kt`). Logs and backups are kept by the host, and
@@ -67,7 +69,7 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
 
 ## What is stored, and for how long
 
-What exists today (B1 to B3, B5, B6). Every row is in the export, and every row of an erased
+What exists today (B1 to B3, B5 to B7, B10). Every row is in the export, and every row of an erased
 account is deleted.
 
 | Data | What it holds | Kept |
@@ -82,11 +84,13 @@ account is deleted.
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |
+| Push endpoints (`push_subscriptions`) | per device session: the address its UnifiedPush distributor gave it, the device's public key and secret for encrypting messages, when it was set, since when it fails | until the device signs out, sets another or none, or 30 days after it began to fail |
 | Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
-The database's `server_state` holds the installation's epoch and no personal data. The setup
+The database's `server_state` holds the installation's epoch and the key the server signs push
+messages with (VAPID), and no personal data. The setup
 token of the first start is printed to the log once and stored only as a hash, like invites.
 
 ## What the server can see

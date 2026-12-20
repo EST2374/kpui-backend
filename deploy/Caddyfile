@@ -13,3 +13,7 @@
 	# (Server-Sent Events) is passed through unbuffered, as Caddy does for text/event-stream.
 	reverse_proxy server:8080
 }
+
+# Sites of optional Compose files (deploy/compose.ntfy.yaml mounts ntfy.caddy here). A glob that
+# matches nothing imports nothing, so an installation without them needs no change.
+import /etc/caddy/sites/*.caddy

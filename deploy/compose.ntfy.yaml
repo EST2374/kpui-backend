@@ -1,0 +1,46 @@
+# A push server of our own for UnifiedPush (roadmap B10): ntfy, on top of compose.yaml (and the
+# other files in use). The phones' distributor app (ntfy, from F-Droid) is pointed at it, and
+# kpui-backend posts its content-free messages to the endpoints that app hands out. Without
+# this file the phones can use any other UnifiedPush server; kpui-backend only needs to reach
+# the endpoint a device registered.
+#   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml -f deploy/compose.ntfy.yaml up -d --build
+# Set KPUI_NTFY_DOMAIN (for example ntfy.example.org, with DNS records like the server's) in
+# deploy/.env; Caddy then serves it with TLS. docs/DEPLOYMENT.md says how to add the family's
+# users.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    command: serve
+    environment:
+      # The address the phones reach it at; the endpoints it hands out start with it.
+      NTFY_BASE_URL: https://${KPUI_NTFY_DOMAIN:?set KPUI_NTFY_DOMAIN in deploy/.env}
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      # Nobody reads or writes anything without an account, except that anyone may publish to
+      # UnifiedPush topics (`up` and a random name that only the device and kpui-backend know):
+      # that is how application servers deliver. Subscribing needs a user (ntfy user add).
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_AUTH_ACCESS: "*:up*:write-only"
+      # No web app: the server is a relay for the family's phones, not a service of its own.
+      NTFY_WEB_ROOT: disable
+      # ntfy logs no addresses or topics at this level (docs/PRIVACY.md, rule 4).
+      NTFY_LOG_LEVEL: warn
+    volumes:
+      - ntfy:/var/lib/ntfy
+    restart: unless-stopped
+
+  caddy:
+    environment:
+      KPUI_NTFY_DOMAIN: ${KPUI_NTFY_DOMAIN:?set KPUI_NTFY_DOMAIN in deploy/.env}
+    volumes:
+      - ./ntfy.caddy:/etc/caddy/sites/ntfy.caddy:ro
+
+  server:
+    environment:
+      # The server may post to ntfy by its name on the Compose network, and to its public
+      # domain even where that resolves to a private address (a server at home).
+      KPUI_PUSH_ALLOWED_HOSTS: ntfy,${KPUI_NTFY_DOMAIN:-}
+
+volumes:
+  ntfy: {}

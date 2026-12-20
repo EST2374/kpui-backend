@@ -47,6 +47,7 @@ public fun main(args: Array<String>) {
         blobStore = blobStore,
         uploadsDir = config.dataDir.resolve("uploads"),
         blobsConfig = config.blobs,
+        pushConfig = config.push,
     )
 
     commandLine.admin?.let { command ->
@@ -72,6 +73,7 @@ public fun main(args: Array<String>) {
     }
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     services.retention.start(jobs)
+    services.push.start(jobs)
     server.monitor.subscribe(ApplicationStopped) {
         jobs.cancel()
         db.close()

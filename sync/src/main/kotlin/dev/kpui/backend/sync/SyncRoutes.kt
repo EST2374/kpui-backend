@@ -47,31 +47,33 @@ public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 
                         emit(null)
                     }
                 }
-                merge(engine.changeEvents, engine.membershipEvents, ticks)
-                    .transformWhile { event ->
-                        if (event is MembershipEvent) {
-                            if (account in event.accountIds) {
-                                spaces = engine.readableSpaces(principal.accountId)
-                                emit(ServerSentEvent(data = SyncEngine.storage.encodeToString(SpaceEvent.serializer(), SpaceEvent(event.spaceId)), event = "spaces"))
+                engine.streaming(principal.sessionId.toString()) {
+                    merge(engine.changeEvents, engine.membershipEvents, ticks)
+                        .transformWhile { event ->
+                            if (event is MembershipEvent) {
+                                if (account in event.accountIds) {
+                                    spaces = engine.readableSpaces(principal.accountId)
+                                    emit(ServerSentEvent(data = SyncEngine.storage.encodeToString(SpaceEvent.serializer(), SpaceEvent(event.spaceId)), event = "spaces"))
+                                }
+                                true
+                            } else if (event == null) {
+                                val active = auth.isActive(principal)
+                                if (active) {
+                                    // A membership event can be missed while the stream reconnects; the heartbeat catches up.
+                                    spaces = engine.readableSpaces(principal.accountId)
+                                    emit(ServerSentEvent(comments = "keep-alive"))
+                                }
+                                active
+                            } else {
+                                event as ChangeEvent
+                                if (event.spaceId in spaces) {
+                                    emit(ServerSentEvent(data = SyncEngine.storage.encodeToString(ChangeEvent.serializer(), event), event = "changed"))
+                                }
+                                true
                             }
-                            true
-                        } else if (event == null) {
-                            val active = auth.isActive(principal)
-                            if (active) {
-                                // A membership event can be missed while the stream reconnects; the heartbeat catches up.
-                                spaces = engine.readableSpaces(principal.accountId)
-                                emit(ServerSentEvent(comments = "keep-alive"))
-                            }
-                            active
-                        } else {
-                            event as ChangeEvent
-                            if (event.spaceId in spaces) {
-                                emit(ServerSentEvent(data = SyncEngine.storage.encodeToString(ChangeEvent.serializer(), event), event = "changed"))
-                            }
-                            true
                         }
-                    }
-                    .collect { send(it) }
+                        .collect { send(it) }
+                }
             }
         }
         authenticated(auth, limitPerSession = true) {

@@ -1,0 +1,7 @@
+# The push server of deploy/compose.ntfy.yaml, under its own domain, with TLS like the main site.
+# Its log stays off for the same reason (docs/PRIVACY.md, rule 4).
+{$KPUI_NTFY_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# The phones keep a long-lived connection open to ntfy; Caddy passes it through unbuffered.
+	reverse_proxy ntfy:80
+}

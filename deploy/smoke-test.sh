@@ -61,15 +61,22 @@ fetch() {
     "localhost:8080/api/v1/spaces/$space/blobs/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
 }
 
-# Backs up, changes something, restores: the change is gone, and a device's old sync token
-# gets a full resync because the restore renewed the epoch.
+# The server's VAPID key for push (B10), made at its first start: elliptic curves in the image.
+vapid_key() {
+  curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
+}
+
+# Backs up, changes something, restores: the change is gone, a device's old sync token gets a
+# full resync because the restore renewed the epoch, and the push key is the one backed up.
 backup_and_restore() {
-  local dir token changes
+  local dir token changes key
   dir="$(mktemp -d)"
   note "before the backup"
   blob "a photo before the backup"
   [[ "$(fetch "a photo before the backup")" == "a photo before the backup" ]] || { echo "a blob does not read back" >&2; return 1; }
   token="$(curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/sync/changes | sed -E 's/.*"token":"([^"]+)".*/\1/')"
+  key="$(vapid_key)"
+  [[ "${#key}" == 87 ]] || { echo "no VAPID key: '$key'" >&2; return 1; }
   ./backup.sh "$dir/backup" "${files[@]}"
   note "after the backup"
   blob "a photo after the backup"
@@ -81,6 +88,7 @@ backup_and_restore() {
   if grep -q 'after the backup' <<<"$changes"; then echo "the restore kept a later note" >&2; return 1; fi
   [[ "$(fetch "a photo before the backup")" == "a photo before the backup" ]] || { echo "the restore lost a blob" >&2; return 1; }
   if fetch "a photo after the backup" >/dev/null; then echo "the restore kept a later blob" >&2; return 1; fi
+  [[ "$(vapid_key)" == "$key" ]] || { echo "the restore changed the push key" >&2; return 1; }
   rm -rf "$dir"
 }
 

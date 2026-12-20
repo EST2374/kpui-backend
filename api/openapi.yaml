@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.3.0
+  version: 0.4.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -16,8 +16,8 @@ info:
       tolerate unknown values of enums marked as extensible.
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
-    B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). `api/not-implemented.txt`
-    lists the operations the server does not serve yet.
+    B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10).
+    `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -45,6 +45,14 @@ tags:
       The bytes of files and photos, named by their SHA-256 within a space, and their
       resumable uploads. Entities refer to them in `blob_refs`; a blob nothing refers to is
       deleted after a grace period (7 days by default).
+  - name: push
+    description: |
+      Push without Google (B10). A device registers the endpoint its UnifiedPush distributor
+      gave it; while it has no events stream open, the server posts a `PushMessage` there when
+      something the device syncs changes, at most one per 30 seconds however much changed. A
+      message never carries content: the app pulls. It is sent as Web Push (RFC 8030), encrypted
+      for the device when it gave keys (RFC 8291, `aes128gcm`), and signed with the server's
+      VAPID key (RFC 8292). An answer of 404 or 410 from the push server ends the subscription.
 security:
   - bearer: []
 paths:
@@ -945,6 +953,106 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
 
+  /api/v1/push/config:
+    get:
+      operationId: getPushConfig
+      tags: [push]
+      summary: What a device needs before it registers with its distributor.
+      description: |
+        The server's VAPID public key: the device hands it to its UnifiedPush distributor when
+        it registers, so that only this server may send to the endpoint it gets.
+      responses:
+        "200":
+          description: The push settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushConfig"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/devices/current/push:
+    get:
+      operationId: getPushSubscription
+      tags: [push]
+      summary: The push endpoint of the device that asks.
+      responses:
+        "200":
+          description: The subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushSubscription"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    put:
+      operationId: registerPush
+      tags: [push]
+      summary: Set the push endpoint of the device that asks.
+      description: |
+        Replaces an earlier one; a device calls it whenever its distributor gives it a new
+        endpoint. The endpoint must be an `https` URL of a host on the internet, without
+        credentials or a fragment; hosts the operator listed (a distributor's server on the
+        same network) may be plain `http` and private. With `keys` messages are encrypted for
+        the device; without, the same content-free message is sent in plain. Signing the
+        device out ends the subscription.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushRegistration"
+      responses:
+        "200":
+          description: The subscription as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushSubscription"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: unregisterPush
+      tags: [push]
+      summary: Forget the push endpoint of the device that asks.
+      description: Also 204 when the device has none, so that an app can call it whenever push is turned off.
+      responses:
+        "204":
+          description: The device gets no push messages any more.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/devices/current/push/test:
+    post:
+      operationId: testPush
+      tags: [push]
+      summary: Send a test message to the device that asks, now.
+      description: |
+        Posts a `PushMessage` of type `test` to the device's endpoint, for the app's settings
+        to show whether push works. 502 `push.delivery_failed` when the push server did not
+        take it. Three at once, then one a minute per device (429 beyond).
+      responses:
+        "204":
+          description: The push server took the message.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
 components:
   securitySchemes:
     bearer:
@@ -1026,6 +1134,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    BadGateway:
+      description: Another server that this request needed did not do its part, for example a push server.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     TooManyRequests:
       description: Rate limit reached; retry after the `Retry-After` header's seconds.
       headers:
@@ -1092,7 +1206,8 @@ components:
             `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
             `blobs.range_not_satisfiable`, `spaces.personal_space`, `spaces.owner_required`,
-            `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`.
+            `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`,
+            `push.delivery_failed`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -1748,3 +1863,72 @@ components:
           minLength: 1
           maxLength: 256
           writeOnly: true
+
+    PushConfig:
+      type: object
+      required: [vapid_public_key]
+      properties:
+        vapid_public_key:
+          type: string
+          description: |
+            The server's VAPID public key (RFC 8292): a P-256 point in uncompressed form as
+            base64url without padding. It stays the same for the life of the installation.
+    PushKeys:
+      type: object
+      description: The device's keys for message encryption (RFC 8291), as its distributor's library gives them.
+      required: [p256dh, auth]
+      properties:
+        p256dh:
+          type: string
+          maxLength: 100
+          description: The device's P-256 public key, an uncompressed point (65 bytes) in base64url.
+        auth:
+          type: string
+          maxLength: 32
+          description: The authentication secret, 16 bytes in base64url.
+          writeOnly: true
+    PushRegistration:
+      type: object
+      required: [endpoint]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: Where the device's distributor takes messages for it.
+        keys:
+          $ref: "#/components/schemas/PushKeys"
+    PushSubscription:
+      type: object
+      required: [endpoint, encrypted, created_at, updated_at]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+        encrypted:
+          type: boolean
+          description: Whether messages are encrypted for the device (it gave keys).
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+        failing_since:
+          allOf:
+            - $ref: "#/components/schemas/Timestamp"
+          description: |
+            Since when the push server has not taken messages; absent while it does. The
+            server keeps trying, less often, and drops the subscription after 30 days.
+    PushMessage:
+      type: object
+      description: |
+        What a push message says once the device decrypted it (or as it is, for a device
+        without keys): JSON in UTF-8, never content.
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: |
+            `changed`: something the device syncs changed (entities, or the spaces of its
+            account); pull, and list the spaces again. `test`: the answer to `testPush`.
+            Extensible; apps ignore types they do not know.
+          enum: [changed, test]

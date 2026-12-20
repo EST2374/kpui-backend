@@ -27,6 +27,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The sync engine (docs/architecture.md, "Sync"): spaces, the entities of every collection in
@@ -55,7 +57,34 @@ public class SyncEngine(
 
     /** Tells the events streams of [accountIds] that their membership of [spaceId] changed. */
     internal fun membershipChanged(accountIds: Collection<String>, spaceId: String) {
-        memberships.tryEmit(MembershipEvent(accountIds.toSet(), spaceId))
+        val accounts = accountIds.toSet()
+        memberships.tryEmit(MembershipEvent(accounts, spaceId))
+        listeners.forEach { it.membershipChanged(accounts, spaceId) }
+    }
+
+    private val listeners = CopyOnWriteArrayList<SyncListener>()
+
+    /**
+     * Has [listener] told of every committed change, beside the events streams: push (B10) uses
+     * it to reach devices that have no stream open.
+     */
+    public fun addListener(listener: SyncListener) {
+        listeners += listener
+    }
+
+    private val streams = ConcurrentHashMap<String, Int>()
+
+    /** Whether the device session [sessionId] has an events stream open, as far as the server can tell. */
+    public fun hasOpenStream(sessionId: String): Boolean = streams.containsKey(sessionId)
+
+    /** Counts the events stream of [sessionId] for [hasOpenStream] while [block] serves it. */
+    internal suspend fun <T> streaming(sessionId: String, block: suspend () -> T): T {
+        streams.merge(sessionId, 1, Int::plus)
+        try {
+            return block()
+        } finally {
+            streams.computeIfPresent(sessionId) { _, open -> if (open > 1) open - 1 else null }
+        }
     }
 
     // ---- spaces ----
@@ -198,7 +227,10 @@ public class SyncEngine(
             }
             outcome
         }
-        event?.let { changes.tryEmit(it) }
+        event?.let { committed ->
+            changes.tryEmit(committed)
+            listeners.forEach { it.changed(committed.spaceId, session) }
+        }
         return result
     }
 

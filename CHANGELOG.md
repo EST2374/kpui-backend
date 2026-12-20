@@ -5,6 +5,22 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B10: push without Google (module `push`): a device registers the endpoint its UnifiedPush
+  distributor gave it (`PUT /api/v1/devices/current/push`), and the server posts a message
+  there when a space the device reads changes and the device has no events stream open, at
+  most one per 30 seconds (`KPUI_PUSH_MIN_INTERVAL`). Messages carry no content; they are Web
+  Push (RFC 8030), encrypted with `aes128gcm` when the device gave keys (RFC 8291) and signed
+  with the server's VAPID key (RFC 8292), which is made at the first start and kept in
+  `server_state`. A stream that ends within 20 minutes of a change it carried earns a message
+  after all; a push server's 404 or 410 ends the subscription, other failures are tried again
+  with growing waits up to an hour. Endpoints are plain HTTP or private addresses only for
+  hosts in `KPUI_PUSH_ALLOWED_HOSTS`. `deploy/compose.ntfy.yaml` (with `deploy/ntfy.caddy`)
+  runs ntfy as the family's own distributor. Endpoints are in the export, go with their device
+  session, and are deleted 30 days after they began to fail. Migration `V6__push`. No new
+  dependencies.
+- Contract 0.4.0: the `push` operations `getPushConfig`, `getPushSubscription`,
+  `registerPush`, `unregisterPush`, `testPush`, and the problem code `push.delivery_failed`.
+
 - B7: shared spaces for a family (`sync/Spaces.kt`): spaces with one owner, editors and
   viewers, at most 50 members; invitations as single-use tokens stored as hashes, valid 7 days
   and withdrawn by the owner; leaving, removing members, handing a space over, renaming and

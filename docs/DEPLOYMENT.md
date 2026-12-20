@@ -105,6 +105,27 @@ point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server).
   `client_max_body_size 64m;`);
 - write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says.
 
+## Passkeys
+
+People can add passkeys in the apps and then sign in with a fingerprint or the screen lock
+instead of the password. A passkey belongs to a domain, so the server needs to know its own:
+`compose.caddy.yaml` sets `KPUI_PASSKEYS_RP_ID` to `KPUI_DOMAIN`; behind another proxy, set it
+yourself. Without it passkeys are off, and the apps do not offer them. Changing the domain
+later makes every passkey made before useless (passwords keep working).
+
+- `KPUI_PASSKEYS_ORIGINS`: web pages that may use the passkeys, comma-separated, when they
+  are not served from `https://<KPUI_DOMAIN>` itself.
+- `KPUI_PASSKEYS_ANDROID_APPS`: the Android apps that may use them, comma-separated, each as
+  its package and the SHA-256 of its signing certificate
+  (`dev.kpui.app:AB:CD:...:EF`, as `keytool -printcert` or the app's release notes show it).
+  The server names them in `https://<KPUI_DOMAIN>/.well-known/assetlinks.json`, which Android
+  checks before an app may use the domain's passkeys; your proxy must pass that path through.
+  An app you build and sign yourself needs its own fingerprint here.
+- `KPUI_PASSKEYS_RP_NAME`: the name a phone shows beside the saved passkey (`kpui`).
+
+A phone without a passkey provider (no Google services and no other password manager that
+holds passkeys) cannot use them; the password stays.
+
 ## Push to phones in the background
 
 An app in the foreground listens on its events stream; in the background an Android phone

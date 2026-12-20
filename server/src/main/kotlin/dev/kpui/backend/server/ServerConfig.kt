@@ -2,6 +2,8 @@ package dev.kpui.backend.server
 
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import dev.kpui.backend.auth.AndroidApp
+import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.db.DatabaseConfig
@@ -46,7 +48,8 @@ KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED, KPUI_RETENTION_UNREFERE
 (sizes such as 10G; 0: none), KPUI_S3_ENDPOINT, KPUI_S3_REGION, KPUI_S3_BUCKET,
 KPUI_S3_ACCESS_KEY, KPUI_S3_SECRET_KEY (or KPUI_S3_SECRET_KEY_FILE), KPUI_S3_PREFIX,
 KPUI_S3_PATH_STYLE, KPUI_PUSH_ALLOWED_HOSTS (comma-separated), KPUI_PUSH_MIN_INTERVAL,
-KPUI_PUSH_CONTACT."""
+KPUI_PUSH_CONTACT, KPUI_PASSKEYS_RP_ID (the domain; empty: passkeys off), KPUI_PASSKEYS_RP_NAME,
+KPUI_PASSKEYS_ORIGINS and KPUI_PASSKEYS_ANDROID_APPS (comma-separated)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -94,6 +97,8 @@ public data class ServerConfig(
     val s3: S3Config? = null,
     /** Which push endpoints the server posts to, and how often. */
     val push: PushConfig = PushConfig(),
+    /** The relying party of passkeys, or null while no domain is set and passkeys are off. */
+    val passkeys: PasskeysConfig? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -123,12 +128,17 @@ public data class ServerConfig(
             "KPUI_PUSH_ALLOWED_HOSTS" to "kpui.push.allowed-hosts",
             "KPUI_PUSH_MIN_INTERVAL" to "kpui.push.min-interval",
             "KPUI_PUSH_CONTACT" to "kpui.push.contact",
+            "KPUI_PASSKEYS_RP_ID" to "kpui.passkeys.rp-id",
+            "KPUI_PASSKEYS_RP_NAME" to "kpui.passkeys.rp-name",
+            "KPUI_PASSKEYS_ORIGINS" to "kpui.passkeys.origins",
+            "KPUI_PASSKEYS_ANDROID_APPS" to "kpui.passkeys.android-apps",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
         public fun load(commandLine: CommandLine, environment: Map<String, String> = System.getenv()): ServerConfig {
             val defaults = ConfigFactory.parseResources(ServerConfig::class.java.classLoader, "kpui-defaults.conf")
-            val dev = if (commandLine.dev) ConfigFactory.parseMap(mapOf("kpui.http.host" to "127.0.0.1")) else ConfigFactory.empty()
+            // Development serves passkeys for localhost, which browsers treat as a secure origin.
+            val dev = if (commandLine.dev) ConfigFactory.parseMap(mapOf("kpui.http.host" to "127.0.0.1", "kpui.passkeys.rp-id" to "localhost")) else ConfigFactory.empty()
             val file = commandLine.configFile?.let {
                 require(it.isFile) { "No such configuration file: $it" }
                 ConfigFactory.parseFile(it)
@@ -190,6 +200,25 @@ public data class ServerConfig(
                         require(it.startsWith("mailto:") || it.startsWith("https://")) { "kpui.push.contact is a mailto: or https: address" }
                     },
                 ),
+                passkeys = passkeys(config),
+            )
+        }
+
+        /**
+         * The passkeys' relying party: off without a domain. Without origins, the domain's own
+         * https origin (and for localhost, the server's http one) may use them.
+         */
+        private fun passkeys(config: Config): PasskeysConfig? {
+            val rpId = config.getString("passkeys.rp-id").trim().lowercase().ifEmpty { return null }
+            fun list(path: String) = config.getString(path).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val origins = list("passkeys.origins").map { it.lowercase().trimEnd('/') }.toSet().ifEmpty {
+                if (rpId == "localhost") setOf("http://localhost:${config.getInt("http.port")}") else setOf("https://$rpId")
+            }
+            return PasskeysConfig(
+                rpId = rpId,
+                rpName = config.getString("passkeys.rp-name").trim(),
+                origins = origins,
+                androidApps = list("passkeys.android-apps").map(AndroidApp::parse),
             )
         }
     }

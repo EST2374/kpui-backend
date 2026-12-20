@@ -10,6 +10,7 @@ import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.db.queryOne
 import dev.kpui.backend.sync.MutationResult
 import dev.kpui.backend.sync.PushResponse
+import dev.kpui.backend.testing.SoftAuthenticator
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -66,10 +67,12 @@ class PrivacyTest {
     }
 
     @Test
-    fun theExportHasEverythingOfTheAccount() = serverTest {
+    fun theExportHasEverythingOfTheAccount() = serverTest(passkeys = TEST_PASSKEYS) {
         val session = signIn()
         signIn(device = "Laptop")
         note(session, "Groceries")
+        val authenticator = testAuthenticator()
+        addPasskey(session, authenticator, "Security key")
         val response = client.post("/api/v1/account/export") { bearerAuth(session.accessToken) }
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(response.headers[HttpHeaders.ContentDisposition]!!.contains("kpui-export-2026-01-15.zip"))
@@ -81,6 +84,8 @@ class PrivacyTest {
         val account = files.getValue("account.json")
         assertTrue("\"username\": \"alice\"" in account, account)
         assertTrue("Laptop" in account && "Phone" in account)
+        assertTrue("Security key" in account, "the passkeys")
+        assertFalse(SoftAuthenticator.encode(authenticator.coseKey()) in account, "without their keys")
         assertFalse("password" in account.lowercase().replace("password_hash", "?"), "no password hash")
         assertFalse(session.accessToken in files.values.joinToString(), "no tokens")
         assertTrue("Groceries" in files.getValue("entities/${session.account.personalSpaceId}.json"))
@@ -96,7 +101,7 @@ class PrivacyTest {
     }
 
     @Test
-    fun erasureRemovesTheAccountAndItsDataAtOnce() = serverTest {
+    fun erasureRemovesTheAccountAndItsDataAtOnce() = serverTest(passkeys = TEST_PASSKEYS) {
         val alice = signIn("alice")
         val alicePhone = signIn("alice", "Laptop")
         val bob = signIn("bob")
@@ -109,6 +114,7 @@ class PrivacyTest {
             setBody("""{"name":"Backup","scopes":["sync:read"],"expires_in_days":30,"password":"alice-password"}""")
         }
         client.post("/api/v1/devices/link") { bearerAuth(alice.accessToken) }
+        addPasskey(alice, testAuthenticator())
         val totp = client.post("/api/v1/account/totp") {
             bearerAuth(alice.accessToken)
             contentType(ContentType.Application.Json)
@@ -127,12 +133,12 @@ class PrivacyTest {
         assertEquals(HttpStatusCode.NoContent, erase(alice, "alice-password").status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/account") { bearerAuth(alicePhone.accessToken) }.status, "every device is out")
         val left = db.read { connection ->
-            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results", "device_links", "totp", "recovery_codes").associateWith { table ->
+            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results", "device_links", "totp", "recovery_codes", "passkeys").associateWith { table ->
                 connection.queryOne("SELECT COUNT(*) FROM $table") { it.getInt(1) }
             }
         }
         // Only Bob is left: his account, session, space, membership, note and its result.
-        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1, "device_links" to 0, "totp" to 0, "recovery_codes" to 0), left)
+        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1, "device_links" to 0, "totp" to 0, "recovery_codes" to 0, "passkeys" to 0), left)
         assertEquals(HttpStatusCode.OK, client.get("/api/v1/account") { bearerAuth(bob.accessToken) }.status)
     }
 

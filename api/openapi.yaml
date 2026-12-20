@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.6.0
+  version: 0.7.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -17,7 +17,7 @@ info:
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
-    QR code (B11). 0.6.x: TOTP as a second factor (B11).
+    QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -29,7 +29,21 @@ tags:
   - name: health
     description: Liveness and readiness, without authentication.
   - name: auth
-    description: Signing in and out, tokens, registration with an invite.
+    description: |
+      Signing in and out, tokens, registration with an invite, and signing in with a passkey.
+  - name: passkeys
+    description: |
+      Passkeys (WebAuthn, B11) as a second way to sign in. A passkey belongs to the server's
+      domain (the relying party id, `kpui.passkeys.rp-id`); a server without one has passkeys
+      off and answers these routes with 404 and `auth.passkeys_unavailable`. Each ceremony is
+      two requests: options, which hold a challenge valid for five minutes and good once, and
+      the authenticator's answer to them. The options' `public_key` and the answer's
+      `credential` are WebAuthn's own JSON forms (`PublicKeyCredentialCreationOptionsJSON`,
+      `RegistrationResponseJSON`, `PublicKeyCredentialRequestOptionsJSON`,
+      `AuthenticationResponseJSON`), in the specification's camelCase, so that an app passes
+      them to the platform (Android's Credential Manager, a browser's
+      `PublicKeyCredential.parseCreationOptionsFromJSON`) and back as they are. Passkeys are
+      discoverable and verify the user, so signing in needs no username and no TOTP code.
   - name: account
     description: The signed-in account, its export and its erasure.
   - name: devices
@@ -130,6 +144,25 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /.well-known/assetlinks.json:
+    get:
+      operationId: getAssetLinks
+      tags: [passkeys]
+      summary: The Android apps that may use this domain's passkeys (Digital Asset Links).
+      description: |
+        Android checks this file of the relying party's domain before an app may use its
+        passkeys. It lists the apps of `kpui.passkeys.android-apps`; without any, 404.
+      security: []
+      responses:
+        "200":
+          description: The statements.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetLinks"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/auth/register:
     post:
       operationId: register
@@ -392,6 +425,140 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/account/passkeys:
+    get:
+      operationId: listPasskeys
+      tags: [passkeys]
+      summary: The account's passkeys, without their keys.
+      responses:
+        "200":
+          description: The passkeys, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createPasskey
+      tags: [passkeys]
+      summary: Add the passkey an authenticator made with `startPasskeyRegistration`.
+      description: |
+        An answer that does not hold (another challenge, origin or domain, no user
+        verification) is a 403 with `auth.passkey_invalid`; a passkey the server has already, a
+        409 with `auth.passkey_exists`; an account with 20 passkeys, a 409 with
+        `auth.too_many_passkeys`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyCreate"
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Passkey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/account/passkeys/options:
+    post:
+      operationId: startPasskeyRegistration
+      tags: [passkeys]
+      summary: The options for adding a passkey to the account, with the password again.
+      description: |
+        A wrong password is a 403 with `auth.password_mismatch` and counts as a failed sign-in
+        (429 after a few), since a passkey outlives the device that adds it. The options ask
+        for a discoverable passkey that verifies the user, list the account's passkeys so that
+        an authenticator does not make a second one, and ask for no attestation. 409 with
+        `auth.too_many_passkeys` at 20 passkeys; 404 with `auth.passkeys_unavailable` while
+        passkeys are off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyCreationOptions"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/account/passkeys/{passkey_id}:
+    parameters:
+      - name: passkey_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    patch:
+      operationId: renamePasskey
+      tags: [passkeys]
+      summary: Rename a passkey.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyUpdate"
+      responses:
+        "200":
+          description: Renamed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Passkey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deletePasskey
+      tags: [passkeys]
+      summary: Remove a passkey from the account; it signs nobody in afterwards.
+      description: |
+        The authenticator keeps it until the user deletes it there (the app may tell the
+        platform with `signalAllAcceptedCredentials`).
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/devices:
     get:
       operationId: listDevices
@@ -503,6 +670,61 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/auth/passkey/options:
+    post:
+      operationId: startPasskeySignIn
+      tags: [passkeys]
+      summary: The options for signing in with a passkey.
+      description: |
+        A challenge for the authenticator, with no credentials listed: the platform offers the
+        passkeys it has for the domain. Limited per client address (429). 404 with
+        `auth.passkeys_unavailable` while passkeys are off.
+      security: []
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyRequestOptions"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/auth/passkey:
+    post:
+      operationId: signInWithPasskey
+      tags: [passkeys]
+      summary: Sign in a device with a passkey's answer to `startPasskeySignIn`.
+      description: |
+        Creates a device session of the passkey's account. A passkey the server does not know
+        (the app may tell the platform with `signalUnknownCredential`), or an answer that does
+        not hold (another challenge, origin or domain, no user verification, a bad signature),
+        is a 401 with `auth.passkey_invalid` and counts against the client address like a failed
+        sign-in (429 after a few).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeySignIn"
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1511,7 +1733,9 @@ components:
             `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
             `auth.username_taken`, `auth.password_mismatch`, `auth.scope_missing`,
             `auth.too_many_tokens`, `auth.link_invalid`, `auth.totp_required`,
-            `auth.totp_invalid`, `auth.totp_enabled`, `rate_limited`, `not_found`,
+            `auth.totp_invalid`, `auth.totp_enabled`, `auth.passkey_invalid`,
+            `auth.passkey_exists`, `auth.too_many_passkeys`, `auth.passkeys_unavailable`,
+            `rate_limited`, `not_found`,
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
             `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
@@ -1702,6 +1926,231 @@ components:
           description: Ten codes, each good once for signing in instead of a TOTP code.
           items:
             type: string
+
+    Base64Url:
+      type: string
+      pattern: "^[A-Za-z0-9_-]*={0,2}$"
+      description: Binary data in base64url, as WebAuthn's JSON forms write it.
+    PasskeyCreationOptions:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: object
+          description: |
+            WebAuthn's `PublicKeyCredentialCreationOptionsJSON`, to hand to the platform as it
+            is. Fields may be added as the specification grows.
+          required: [challenge, rp, user, pubKeyCredParams]
+          properties:
+            challenge:
+              $ref: "#/components/schemas/Base64Url"
+            rp:
+              type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  description: The server's domain (the relying party id).
+                name:
+                  type: string
+            user:
+              type: object
+              required: [id, name, displayName]
+              properties:
+                id:
+                  $ref: "#/components/schemas/Base64Url"
+                name:
+                  type: string
+                  description: The username.
+                displayName:
+                  type: string
+            pubKeyCredParams:
+              type: array
+              items:
+                type: object
+                required: [type, alg]
+                properties:
+                  type:
+                    type: string
+                    enum: [public-key]
+                  alg:
+                    type: integer
+                    description: A COSE algorithm; the server takes EdDSA (-8), ES256 (-7) and RS256 (-257).
+            timeout:
+              type: integer
+              description: Milliseconds.
+            excludeCredentials:
+              type: array
+              items:
+                $ref: "#/components/schemas/PasskeyDescriptor"
+            authenticatorSelection:
+              type: object
+              properties:
+                residentKey:
+                  type: string
+                requireResidentKey:
+                  type: boolean
+                userVerification:
+                  type: string
+            attestation:
+              type: string
+    PasskeyRequestOptions:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: object
+          description: |
+            WebAuthn's `PublicKeyCredentialRequestOptionsJSON`, to hand to the platform as it
+            is. Fields may be added as the specification grows.
+          required: [challenge, rpId]
+          properties:
+            challenge:
+              $ref: "#/components/schemas/Base64Url"
+            rpId:
+              type: string
+            timeout:
+              type: integer
+              description: Milliseconds.
+            userVerification:
+              type: string
+            allowCredentials:
+              type: array
+              description: Empty, so that the authenticator offers its passkeys for the domain.
+              items:
+                $ref: "#/components/schemas/PasskeyDescriptor"
+    PasskeyDescriptor:
+      type: object
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          enum: [public-key]
+        id:
+          $ref: "#/components/schemas/Base64Url"
+    RegistrationCredential:
+      type: object
+      description: |
+        WebAuthn's `RegistrationResponseJSON`, as the platform gave it (`PublicKeyCredential.toJSON()`
+        in a browser, `registrationResponseJson` on Android). Other fields are ignored.
+      required: [id, rawId, type, response]
+      properties:
+        id:
+          $ref: "#/components/schemas/Base64Url"
+        rawId:
+          $ref: "#/components/schemas/Base64Url"
+        type:
+          type: string
+          enum: [public-key]
+        response:
+          type: object
+          required: [clientDataJSON, attestationObject]
+          properties:
+            clientDataJSON:
+              $ref: "#/components/schemas/Base64Url"
+            attestationObject:
+              $ref: "#/components/schemas/Base64Url"
+    AuthenticationCredential:
+      type: object
+      description: |
+        WebAuthn's `AuthenticationResponseJSON`, as the platform gave it. Other fields are
+        ignored.
+      required: [id, rawId, type, response]
+      properties:
+        id:
+          $ref: "#/components/schemas/Base64Url"
+        rawId:
+          $ref: "#/components/schemas/Base64Url"
+        type:
+          type: string
+          enum: [public-key]
+        response:
+          type: object
+          required: [clientDataJSON, authenticatorData, signature, userHandle]
+          properties:
+            clientDataJSON:
+              $ref: "#/components/schemas/Base64Url"
+            authenticatorData:
+              $ref: "#/components/schemas/Base64Url"
+            signature:
+              $ref: "#/components/schemas/Base64Url"
+            userHandle:
+              $ref: "#/components/schemas/Base64Url"
+    PasskeyCreate:
+      type: object
+      required: [name, credential]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Chosen by the user or the app, for example "Phone" or "Security key".
+        credential:
+          $ref: "#/components/schemas/RegistrationCredential"
+    PasskeySignIn:
+      type: object
+      required: [credential, device]
+      properties:
+        credential:
+          $ref: "#/components/schemas/AuthenticationCredential"
+        device:
+          $ref: "#/components/schemas/DeviceInfo"
+    Passkey:
+      type: object
+      required: [id, name, created_at, synced]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        last_used_on:
+          type: string
+          format: date
+          description: The day only, as for devices; absent until it signs a device in.
+        synced:
+          type: boolean
+          description: Whether the passkey is synced between the user's devices, or bound to one authenticator.
+    PasskeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Passkey"
+    PasskeyUpdate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+    AssetLinks:
+      type: array
+      items:
+        type: object
+        required: [relation, target]
+        properties:
+          relation:
+            type: array
+            items:
+              type: string
+          target:
+            type: object
+            required: [namespace, package_name, sha256_cert_fingerprints]
+            properties:
+              namespace:
+                type: string
+                enum: [android_app]
+              package_name:
+                type: string
+              sha256_cert_fingerprints:
+                type: array
+                items:
+                  type: string
 
     LinkRequest:
       type: object

@@ -36,6 +36,32 @@ class ServerConfigTest {
     }
 
     @Test
+    fun passkeysAreOffUntilTheDomainIsSet() {
+        assertNull(ServerConfig.load(CommandLine(), environment = emptyMap()).passkeys)
+        val dev = ServerConfig.load(CommandLine(dev = true), environment = emptyMap()).passkeys!!
+        assertEquals("localhost", dev.rpId)
+        assertEquals(setOf("http://localhost:8080"), dev.origins)
+
+        val fingerprint = List(32) { "ab" }.joinToString(":")
+        val config = ServerConfig.load(
+            CommandLine(),
+            environment = mapOf("KPUI_PASSKEYS_RP_ID" to "Kpui.Example.org", "KPUI_PASSKEYS_ANDROID_APPS" to "dev.kpui.app:$fingerprint, dev.kpui.notes:$fingerprint"),
+        ).passkeys!!
+        assertEquals("kpui.example.org", config.rpId)
+        assertEquals("kpui", config.rpName)
+        assertEquals(setOf("https://kpui.example.org"), config.origins)
+        assertEquals(listOf("dev.kpui.app", "dev.kpui.notes"), config.androidApps.map { it.packageName })
+        val origins = ServerConfig.load(
+            CommandLine(),
+            environment = mapOf("KPUI_PASSKEYS_RP_ID" to "example.org", "KPUI_PASSKEYS_ORIGINS" to "https://kpui.example.org/, https://web.example.org:8443"),
+        ).passkeys!!.origins
+        assertEquals(setOf("https://kpui.example.org", "https://web.example.org:8443"), origins)
+        assertFailsWith<IllegalArgumentException> {
+            ServerConfig.load(CommandLine(), environment = mapOf("KPUI_PASSKEYS_RP_ID" to "https://kpui.example.org"))
+        }
+    }
+
+    @Test
     fun theEnvironmentWinsOverTheFileAndTheFileOverTheDefaults() {
         val conf = file("kpui.http.port = 9000\nkpui.http.host = \"10.0.0.1\"\nkpui.db.max-pool-size = 3")
         val config = ServerConfig.load(

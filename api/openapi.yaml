@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.2.0
+  version: 0.3.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -16,7 +16,7 @@ info:
       tolerate unknown values of enums marked as extensible.
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
-    B5). 0.2.x: phase 2, from blobs and their uploads (B6) on. `api/not-implemented.txt`
+    B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). `api/not-implemented.txt`
     lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -34,7 +34,10 @@ tags:
   - name: devices
     description: The account's device sessions.
   - name: spaces
-    description: Containers of synced data and their members.
+    description: |
+      Containers of synced data and their members. Every account has a personal space; shared
+      spaces (B7) have one owner, editors and viewers, and are joined with an invitation token
+      that the owner passes on.
   - name: sync
     description: The generic offline-first sync engine every collection uses.
   - name: blobs
@@ -326,6 +329,275 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createSpace
+      tags: [spaces]
+      summary: Make a shared space; the account is its owner.
+      description: The next pull includes it; invite others with `createInvitation`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpaceName"
+      responses:
+        "201":
+          description: The new space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/spaces/join:
+    post:
+      operationId: joinSpace
+      tags: [spaces]
+      summary: Join a shared space with an invitation token.
+      description: |
+        The invitation is used up; the account gets its role. The next pull brings the space's
+        entities from the first one on. A token that is unknown, used or expired is a 403
+        `spaces.invitation_invalid`; joining a space the account is in already is a 409
+        `spaces.already_member`, and a space with 50 members a 409 `spaces.full`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinSpace"
+      responses:
+        "200":
+          description: The space joined.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/spaces/{space_id}:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    get:
+      operationId: getSpace
+      tags: [spaces]
+      summary: One space the account is in.
+      responses:
+        "200":
+          description: The space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: renameSpace
+      tags: [spaces]
+      summary: Rename a space; only its owner may.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpaceName"
+      responses:
+        "200":
+          description: The renamed space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteSpace
+      tags: [spaces]
+      summary: Delete a shared space and everything in it; only its owner may.
+      description: |
+        Its entities, blobs, members and invitations go at once, without tombstones. Every
+        member's events stream gets a `spaces` event. The personal space cannot be deleted
+        (409 `spaces.personal_space`).
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/spaces/{space_id}/members:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    get:
+      operationId: listMembers
+      tags: [spaces]
+      summary: The members of a space, for any of them.
+      responses:
+        "200":
+          description: Every member, longest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/spaces/{space_id}/members/{account_id}:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    patch:
+      operationId: changeMemberRole
+      tags: [spaces]
+      summary: Change a member's role; only the owner may.
+      description: |
+        Making another member `owner` hands the space over: the old owner becomes an editor.
+        The owner cannot step down otherwise (409 `spaces.owner_required`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberUpdate"
+      responses:
+        "200":
+          description: The member with the new role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: removeMember
+      tags: [spaces]
+      summary: Remove a member, or leave a space.
+      description: |
+        The owner removes others; any other member removes itself (leaves). The owner hands the
+        space over or deletes it instead (409 `spaces.owner_required`), and nobody leaves a
+        personal space (409 `spaces.personal_space`). What the member wrote stays in the space.
+        The removed account's events stream gets a `spaces` event; its devices drop the space's
+        entities.
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/spaces/{space_id}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    post:
+      operationId: createInvitation
+      tags: [spaces]
+      summary: Invite someone into a shared space; only its owner may.
+      description: |
+        The answer carries a `token`, only this once. The owner passes it on (as a link or a QR
+        code); whoever has an account joins with it once, within 7 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewInvitation"
+      responses:
+        "201":
+          description: The invitation with its token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceInvitation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    get:
+      operationId: listInvitations
+      tags: [spaces]
+      summary: The open invitations of a space, without tokens; for its owner.
+      responses:
+        "200":
+          description: The invitations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/spaces/{space_id}/invitations/{invitation_id}:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    delete:
+      operationId: revokeInvitation
+      tags: [spaces]
+      summary: Withdraw an invitation; only the space's owner may.
+      responses:
+        "204":
+          description: Withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/sync/changes:
     get:
@@ -422,7 +694,9 @@ paths:
       summary: A Server-Sent Events stream of change notifications.
       description: |
         Each `changed` event carries a `ChangeEvent` (a space and its new sequence) and no
-        content; the client pulls. A comment line every 25 seconds keeps proxies from closing
+        content; the client pulls. A `spaces` event carries a `SpaceEvent`: the account joined,
+        left or was removed from a space, its role or the space's name changed, or the space was
+        deleted; the client lists its spaces again and drops the entities of spaces it lost. A comment line every 25 seconds keeps proxies from closing
         the stream.
       responses:
         "200":
@@ -817,7 +1091,8 @@ components:
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
             `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
-            `blobs.range_not_satisfiable`.
+            `blobs.range_not_satisfiable`, `spaces.personal_space`, `spaces.owner_required`,
+            `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -1381,3 +1656,95 @@ components:
           type: integer
           format: int64
           description: What used and pending bytes together may reach; absent without a quota.
+
+    SpaceName:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    SpaceEvent:
+      type: object
+      required: [space_id]
+      properties:
+        space_id:
+          $ref: "#/components/schemas/Id"
+    Member:
+      type: object
+      required: [account_id, username, display_name, role, joined_at]
+      properties:
+        account_id:
+          $ref: "#/components/schemas/Id"
+        username:
+          type: string
+        display_name:
+          type: string
+        role:
+          type: string
+          description: Extensible.
+          enum: [owner, editor, viewer]
+        joined_at:
+          $ref: "#/components/schemas/Timestamp"
+    MemberList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/Member"
+    MemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [owner, editor, viewer]
+    NewInvitation:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          description: The role the invited account gets.
+          enum: [editor, viewer]
+    SpaceInvitation:
+      type: object
+      required: [id, space_id, role, created_at, expires_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        space_id:
+          $ref: "#/components/schemas/Id"
+        role:
+          type: string
+          enum: [editor, viewer]
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+        created_by:
+          $ref: "#/components/schemas/Id"
+        token:
+          type: string
+          description: Only in the answer of `createInvitation`; the server keeps a hash of it.
+    InvitationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpaceInvitation"
+    JoinSpace:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true

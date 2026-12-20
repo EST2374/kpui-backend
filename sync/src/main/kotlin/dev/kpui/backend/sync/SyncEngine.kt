@@ -48,6 +48,16 @@ public class SyncEngine(
     /** Every committed change, as a space and its new sequence; the events stream reads it. */
     public val changeEvents: SharedFlow<ChangeEvent> = changes.asSharedFlow()
 
+    private val memberships = MutableSharedFlow<MembershipEvent>(extraBufferCapacity = 256)
+
+    /** Every change of who is in a space; the events streams of those accounts read it. */
+    public val membershipEvents: SharedFlow<MembershipEvent> = memberships.asSharedFlow()
+
+    /** Tells the events streams of [accountIds] that their membership of [spaceId] changed. */
+    internal fun membershipChanged(accountIds: Collection<String>, spaceId: String) {
+        memberships.tryEmit(MembershipEvent(accountIds.toSet(), spaceId))
+    }
+
     // ---- spaces ----
 
     /** A page of the spaces [principal]'s account can read, by id, after [cursor]. */
@@ -361,9 +371,24 @@ public class SyncEngine(
     /**
      * Inside the caller's transaction, deletes the spaces whose only member is [accountId], with
      * all their entities and without tombstones (GDPR Art. 17); returns their ids. Spaces shared
-     * with others (B7) stay, and only the membership goes with the account.
+     * with others (B7) stay, and only the membership goes with the account; one it owned gets
+     * a new owner.
      */
     public fun eraseSpacesOf(connection: Connection, accountId: UUID): List<String> {
+        // A shared space the account owns goes to the member who has been in it longest,
+        // editors before viewers, so that it keeps an owner.
+        val owned = connection.queryList(
+            "SELECT space_id FROM space_members WHERE account_id = ? AND role = 'owner'",
+            accountId.toString(),
+        ) { it.getString(1) }
+        for (space in owned) {
+            val heir = connection.queryOne(
+                """SELECT account_id FROM space_members WHERE space_id = ? AND account_id <> ?
+                   ORDER BY CASE role WHEN 'editor' THEN 0 ELSE 1 END, joined_at, account_id""",
+                space, accountId.toString(),
+            ) { it.getString(1) } ?: continue
+            connection.update("UPDATE space_members SET role = 'owner' WHERE space_id = ? AND account_id = ?", space, heir)
+        }
         val alone = connection.queryList(
             """SELECT m.space_id FROM space_members m WHERE m.account_id = ?
                AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)""",

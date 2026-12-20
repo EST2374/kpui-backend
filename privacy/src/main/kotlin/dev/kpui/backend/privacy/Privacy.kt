@@ -13,7 +13,9 @@ import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.sync.Entity
 import dev.kpui.backend.sync.RememberedResult
+import dev.kpui.backend.sync.SpaceInvitation
 import dev.kpui.backend.sync.SpaceView
+import dev.kpui.backend.sync.Spaces
 import dev.kpui.backend.sync.SyncEngine
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
@@ -36,6 +38,8 @@ public class Privacy(
     private val clock: Clock = Clock.systemUTC(),
     /** The blobs of the account's spaces; null without a blob store. */
     private val blobs: Blobs? = null,
+    /** Shared spaces, for the invitations the account made; null where there are none. */
+    private val spaces: Spaces? = null,
 ) {
     /**
      * Writes the export of [principal]'s account to [out] as a ZIP: `account.json` (the account,
@@ -50,6 +54,9 @@ public class Privacy(
         zip.entry("account.json") { it.write(json.encodeToString(AccountExport.serializer(), account).toByteArray()) }
         val spaces = sync.spacesOf(principal.accountId)
         zip.entry("spaces.json") { it.write(json.encodeToString(ListSerializer(SpaceView.serializer()), spaces).toByteArray()) }
+        this.spaces?.invitationsBy(principal.accountId)?.takeIf { it.isNotEmpty() }?.let { invitations ->
+            zip.entry("space-invitations.json") { it.write(json.encodeToString(ListSerializer(SpaceInvitation.serializer()), invitations).toByteArray()) }
+        }
         for (space in spaces) {
             // Written as a JSON array entity by entity, so that a large space is never in memory whole.
             zip.putNextEntry(ZipEntry("entities/${space.id}.json"))
@@ -118,7 +125,9 @@ public class Privacy(
 
             account.json           your account, your devices (signed-out ones too, while the server
                                    keeps them) and the invites you made
-            spaces.json            the spaces you belong to
+            spaces.json            the spaces you belong to, with your role in each
+            space-invitations.json the open invitations to shared spaces you made (without their
+                                   secret tokens), if there are any
             entities/<space>.json  every item in each space as the apps sync it: notes, tasks and
                                    more, with deleted items as tombstones ("deleted": true)
             mutation-results.json  the answers the server remembers to your devices' recent changes,

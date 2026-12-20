@@ -21,6 +21,7 @@ import dev.kpui.backend.privacy.RetentionConfig
 import dev.kpui.backend.privacy.install
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
+import dev.kpui.backend.sync.Spaces
 import dev.kpui.backend.sync.SyncEngine
 import io.ktor.server.request.path
 import io.ktor.server.sse.SSE
@@ -70,11 +71,14 @@ public class Services(
     /** The sync engine over [collections], with references to [blobs]. */
     public val sync: SyncEngine = SyncEngine(db, collections, clock, blobs)
 
+    /** Shared spaces: members, roles, invitations. Deleting one deletes its blobs' bytes too. */
+    public val spaces: Spaces = Spaces(db, sync, clock, onDeleted = { blobs.forgetSpaces(it) })
+
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs)
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces)
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs)
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces)
 }
 
 /**
@@ -127,6 +131,7 @@ public fun Application.kpuiModule(services: Services) {
         healthRoutes(services.db, services.blobs)
         services.auth.install(this, services.trustForwardedHeaders)
         services.sync.install(this, services.auth, services.eventsHeartbeat)
+        services.spaces.install(this, services.auth)
         services.blobs.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)
     }

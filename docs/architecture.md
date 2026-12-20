@@ -112,7 +112,8 @@ One engine for every kind of data the apps keep offline. A module only defines a
 ### Data model
 
 - A **space** holds data and has members. Every account has a personal space; shared spaces
-  (a family's shopping list, a shared album) come in phase 2. Access is decided per space.
+  (a family's shopping list, a shared album) are described in "Shared spaces" below. Access
+  is decided per space.
 - An **entity** is one item of a collection in a space: `id` (UUIDv7, made by the client, so
   it can be created offline), `collection`, `rev`, `deleted`, `payload`, `payload_format`
   (`json` or `e2ee-v1`), `key_id` (for encrypted payloads), `updated_at`, the device that
@@ -204,6 +205,33 @@ each other.
   space the device reads changes and the device has no open stream. On Linux the stream itself
   is enough.
 - Messages never carry content, so neither the push distributor nor a log ever sees it.
+
+### Shared spaces
+
+A shared space (B7, `sync/Spaces.kt`) has exactly one **owner** and up to 50 members in all;
+**editors** write, **viewers** only read (pull, download blobs). The owner renames and deletes
+the space, invites, and changes roles. Making another member the owner hands the space over,
+and the old owner becomes an editor; the owner cannot leave or step down otherwise, so that a
+space always has one. Any other member may leave, and the owner may remove members. What a
+member wrote stays in the space when the member goes: items belong to the space, not to who
+wrote them. A personal space is never shared, left or deleted.
+
+- **Invitations** are tokens of 32 random bytes that the owner passes on (a link, a QR code),
+  stored only as a SHA-256 hash, used once, valid 7 days, for the role `editor` or `viewer`.
+  There is no lookup of other accounts by name, so the server never tells anyone who else
+  has an account. Members see each other's username and display name.
+- **Sync needs nothing more.** A pull reads every space the account is a member of; a space it
+  joined is pulled from its first change on (the space is new to the client, so its cursor
+  starts at 0), and one it left is no longer pulled. Deleting a space removes its entities,
+  references, blobs' rows, memberships and invitations in one transaction (foreign keys with
+  cascades), then its blobs from the store.
+- **Events.** Every membership change (joining, leaving, removal, a new role, renaming,
+  deletion) sends `event: spaces` with the space's id on the events streams of the accounts it
+  concerns, which list their spaces again. The stream also reads the account's spaces again
+  at each heartbeat, in case it missed one while reconnecting.
+- **Erasure.** When an account is erased, each space it owned with other members passes to
+  the member who has been in it longest, editors before viewers; spaces where it was alone go
+  with it.
 
 ### End-to-end encryption (prepared, phase 2)
 

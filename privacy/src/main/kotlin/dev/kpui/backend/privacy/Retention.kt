@@ -2,6 +2,7 @@ package dev.kpui.backend.privacy
 
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.blobs.Blobs
+import dev.kpui.backend.sync.Spaces
 import dev.kpui.backend.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -41,6 +42,8 @@ public class Retention(
     private val config: RetentionConfig = RetentionConfig(),
     /** The blobs, whose unreferenced blobs and stale uploads go too; null without a blob store. */
     private val blobs: Blobs? = null,
+    /** Shared spaces, whose expired invitations go with the other expired invites. */
+    private val spaces: Spaces? = null,
 ) {
     private val log = LoggerFactory.getLogger(Retention::class.java)
 
@@ -50,7 +53,7 @@ public class Retention(
         return RetentionResult(
             tombstones = sync.purgeTombstones(now.minus(config.tombstones)),
             mutationResults = sync.forgetMutationResults(now.minus(config.mutationResults)),
-            expired = auth.purgeExpired(now.minus(config.expired)),
+            expired = auth.purgeExpired(now.minus(config.expired)) + (spaces?.purgeExpiredInvitations(now.minus(config.expired)) ?: 0),
             blobs = blobs?.collect(now.minus(config.unreferencedBlobs)) ?: 0,
             uploads = blobs?.expireUploads(now) ?: 0,
         )

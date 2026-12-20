@@ -115,8 +115,17 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
   manages the account, its devices and tokens, push, export, erasure and managing spaces needs
   a device (403 `auth.scope_missing`). Tokens start with `kpui_pat_` so that secret scanners
   can tell them.
-- **Later (B11):** passkeys (WebAuthn) as a second way to sign in, and TOTP. Passwords stay,
-  because phones without Google's services may have no passkey provider.
+- **TOTP (B11)** as a second factor for signing in with a password (RFC 6238: SHA-1, six
+  digits, 30 seconds, one step of slack either side). Set up with the password again and
+  turned on by the first code; ten recovery codes (80 random bits each, stored as hashes,
+  each good once) come with it. Each code is good once: the step of the last one used is
+  kept, and the update that spends it is conditional, so that two sign-ins with one code
+  cannot both pass. The sign-in asks for the code (`auth.totp_required`) only after the
+  password was right, and asking is not counted as a failure; wrong codes are. The secret is
+  stored as it is, since checking a code needs it, and is never shown again or exported.
+  Adding a device by QR code needs no code: the device that shows it passed TOTP already.
+- **Later (B11):** passkeys (WebAuthn) as a second way to sign in. Passwords stay, because
+  phones without Google's services may have no passkey provider.
 
 ## Sync
 

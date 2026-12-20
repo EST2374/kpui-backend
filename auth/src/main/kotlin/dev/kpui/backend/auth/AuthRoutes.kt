@@ -144,16 +144,20 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             validate {
                 length("username", request.username, 1, 64)
                 length("password", request.password, 1, 1024)
+                request.totpCode?.let { length("totp_code", it, 1, 64) }
                 device(request.device)
             }
             val username = "user:" + request.username.lowercase()
             val address = "addr:" + call.clientAddress(trustForwarded)
             (limits.loginPerUsername.retryAfter(username) ?: limits.loginPerAddress.retryAfter(address))?.let { throw rateLimited(it) }
             val session = try {
-                auth.login(request.username, request.password, request.device)
+                auth.login(request.username, request.password, request.device, request.totpCode)
             } catch (e: ProblemException) {
-                limits.loginPerUsername.failed(username)
-                limits.loginPerAddress.failed(address)
+                // Asking for the code is no failure: the password was right.
+                if (e.problem.code != AuthCodes.TOTP_REQUIRED) {
+                    limits.loginPerUsername.failed(username)
+                    limits.loginPerAddress.failed(address)
+                }
                 throw e
             }
             limits.loginPerUsername.succeeded(username)
@@ -267,11 +271,48 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 }
                 call.respond(HttpStatusCode.Created, created)
             }
+            get("/account/totp") {
+                call.respond(auth.totpStatus(call.principal))
+            }
+            post("/account/totp") {
+                val request = call.receive<ConfirmPassword>()
+                call.respond(HttpStatusCode.Created, auth.withPasswordLimit(call.principal, request) { auth.startTotp(call.principal, it) })
+            }
+            delete("/account/totp") {
+                val request = call.receive<ConfirmPassword>()
+                auth.withPasswordLimit(call.principal, request) { auth.disableTotp(call.principal, it) }
+                call.respond(HttpStatusCode.NoContent)
+            }
+            post("/account/totp/confirm") {
+                val request = call.receive<TotpConfirm>()
+                validate { length("code", request.code, 1, 64) }
+                call.respond(auth.confirmTotp(call.principal, request.code))
+            }
+            post("/account/totp/recovery-codes") {
+                val request = call.receive<ConfirmPassword>()
+                call.respond(auth.withPasswordLimit(call.principal, request) { auth.renewRecoveryCodes(call.principal, it) })
+            }
             delete("/tokens/{token_id}") {
                 auth.revokeApiToken(call.principal, call.pathId("token_id", "No such API token."))
                 call.respond(HttpStatusCode.NoContent)
             }
         }
+    }
+}
+
+/**
+ * Runs [block] with the password of [request], counting a wrong one as a failed sign-in of the
+ * account (as erasure does), so that these routes cannot be used to guess it.
+ */
+private suspend fun <T> Auth.withPasswordLimit(principal: Principal, request: ConfirmPassword, block: suspend (String) -> T): T {
+    validate { length("password", request.password, 1, 1024) }
+    val key = "user:" + (username(principal) ?: principal.accountId.toString())
+    limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
+    return try {
+        block(request.password)
+    } catch (e: ProblemException) {
+        if (e.problem.code == AuthCodes.PASSWORD_MISMATCH) limits.loginPerUsername.failed(key)
+        throw e
     }
 }
 

@@ -41,9 +41,9 @@ public object Scopes {
 @Serializable
 public data class DeviceInfo(val name: String, val platform: String)
 
-/** `LoginRequest`. */
+/** `LoginRequest`; [totpCode] is a TOTP code or a recovery code, for accounts that have TOTP. */
 @Serializable
-public data class LoginRequest(val username: String, val password: String, val device: DeviceInfo) {
+public data class LoginRequest(val username: String, val password: String, val device: DeviceInfo, val totpCode: String? = null) {
     override fun toString(): String = "LoginRequest(username=$username, device=$device)"
 }
 
@@ -152,6 +152,34 @@ public data class LinkRequest(val code: String, val device: DeviceInfo) {
     override fun toString(): String = "LinkRequest(device=$device)"
 }
 
+/** `ConfirmPassword`: the password again, for a step that needs it. */
+@Serializable
+public data class ConfirmPassword(val password: String) {
+    override fun toString(): String = "ConfirmPassword"
+}
+
+/** `TotpStatus`: whether the account signs in with a TOTP code. */
+@Serializable
+public data class TotpStatus(val enabled: Boolean, val enabledAt: String? = null, val recoveryCodesLeft: Int = 0)
+
+/** `TotpSetup`: the secret of a TOTP setup, to put into an authenticator app, shown once. */
+@Serializable
+public data class TotpSetup(val secret: String, val otpauthUri: String) {
+    override fun toString(): String = "TotpSetup"
+}
+
+/** `TotpConfirm`: the first code of the authenticator app, which turns TOTP on. */
+@Serializable
+public data class TotpConfirm(val code: String) {
+    override fun toString(): String = "TotpConfirm"
+}
+
+/** `RecoveryCodes`: codes for signing in without the authenticator, each once, shown once. */
+@Serializable
+public data class RecoveryCodes(val codes: List<String>) {
+    override fun toString(): String = "RecoveryCodes(${codes.size})"
+}
+
 /** What the auth module exports of an account (`account.json` in the export). */
 @Serializable
 public data class AccountExport(
@@ -159,6 +187,8 @@ public data class AccountExport(
     val devices: List<ExportedDevice>,
     val invitesCreated: List<ExportedInvite>,
     val apiTokens: List<ExportedApiToken> = emptyList(),
+    /** Whether TOTP is on, without the secret or the recovery codes. */
+    val totp: TotpStatus? = null,
 )
 
 /** An API token in the export, without its secret. */

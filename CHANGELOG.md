@@ -5,6 +5,17 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B11, second part: TOTP as a second factor. `POST /api/v1/account/totp` (with the password)
+  makes a secret and an `otpauth://` URI; `POST /api/v1/account/totp/confirm` turns TOTP on
+  with the first code and answers ten recovery codes; `POST .../recovery-codes` renews them
+  and `DELETE /api/v1/account/totp` turns it off, both with the password. Signing in then
+  needs `totp_code` (a code or a recovery code, each good once): 401 `auth.totp_required`
+  after a right password without one, 401 `auth.totp_invalid` for a wrong or used one,
+  counted like a wrong password. Migration `V8__totp`. No new dependencies.
+- Contract 0.6.0: `getTotpStatus`, `startTotp`, `confirmTotp`, `renewRecoveryCodes`,
+  `disableTotp`, `LoginRequest.totp_code`, and the problem codes `auth.totp_required`,
+  `auth.totp_invalid` and `auth.totp_enabled`.
+
 - B11, first part: API tokens and adding a device by QR code. A device makes an API token for
   a script with the password again (`POST /api/v1/tokens`): named, with the scopes `sync:read`
   and `sync:write`, valid 1 to 365 days, at most 50 per account, shown once and stored as a

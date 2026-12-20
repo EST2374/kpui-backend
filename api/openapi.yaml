@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.5.0
+  version: 0.6.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -17,7 +17,7 @@ info:
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
-    QR code (B11).
+    QR code (B11). 0.6.x: TOTP as a second factor (B11).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -104,7 +104,12 @@ paths:
       operationId: login
       tags: [auth]
       summary: Sign in a device with a username and a password.
-      description: Creates a device session and returns its tokens. Rate-limited per client address and per username.
+      description: |
+        Creates a device session and returns its tokens. Rate-limited per client address and
+        per username. An account with TOTP on also needs `totp_code` (a code of its
+        authenticator app or a recovery code): without it, a right password answers 401 with
+        `auth.totp_required` (not counted as a failure), so the app asks for the code and signs
+        in again; a wrong or used code is a 401 with `auth.totp_invalid`.
       security: []
       requestBody:
         required: true
@@ -255,6 +260,135 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/account/totp:
+    get:
+      operationId: getTotpStatus
+      tags: [account]
+      summary: Whether the account signs in with a TOTP code.
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TotpStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: startTotp
+      tags: [account]
+      summary: Start setting up TOTP; it takes effect with `confirmTotp`.
+      description: |
+        Makes a secret for an authenticator app (shown once, also as an `otpauth://` URI for a
+        QR code) and replaces a pending one. Requires the password again (403 with
+        `auth.password_mismatch`, counted as a failed sign-in). 409 with `auth.totp_enabled`
+        while TOTP is on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "201":
+          description: The secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TotpSetup"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: disableTotp
+      tags: [account]
+      summary: Turn TOTP off, with the password again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "204":
+          description: Off; the recovery codes are gone too.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/account/totp/confirm:
+    post:
+      operationId: confirmTotp
+      tags: [account]
+      summary: Turn TOTP on with the first code of the authenticator app.
+      description: |
+        Answers the account's recovery codes, only this once. A wrong code is a 403 with
+        `auth.totp_invalid`; without a pending setup, 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TotpConfirm"
+      responses:
+        "200":
+          description: TOTP is on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/account/totp/recovery-codes:
+    post:
+      operationId: renewRecoveryCodes
+      tags: [account]
+      summary: New recovery codes, replacing the earlier ones, with the password again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "200":
+          description: The new codes, only this once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1376,7 +1510,8 @@ components:
             `internal`, `auth.invalid_credentials`,
             `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
             `auth.username_taken`, `auth.password_mismatch`, `auth.scope_missing`,
-            `auth.too_many_tokens`, `auth.link_invalid`, `rate_limited`, `not_found`,
+            `auth.too_many_tokens`, `auth.link_invalid`, `auth.totp_required`,
+            `auth.totp_invalid`, `auth.totp_enabled`, `rate_limited`, `not_found`,
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
             `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
@@ -1428,6 +1563,14 @@ components:
           writeOnly: true
         device:
           $ref: "#/components/schemas/DeviceInfo"
+        totp_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          writeOnly: true
+          description: |
+            For accounts with TOTP on: six digits from the authenticator app, or a recovery
+            code (dashes and spaces are ignored).
     RegisterRequest:
       type: object
       required: [invite_token, username, display_name, password, device]
@@ -1521,6 +1664,45 @@ components:
         current:
           type: boolean
           description: True for the device that made this request.
+    TotpStatus:
+      type: object
+      required: [enabled, recovery_codes_left]
+      properties:
+        enabled:
+          type: boolean
+        enabled_at:
+          $ref: "#/components/schemas/Timestamp"
+        recovery_codes_left:
+          type: integer
+          minimum: 0
+    TotpSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret:
+          type: string
+          description: Base32, for typing into an authenticator app.
+        otpauth_uri:
+          type: string
+          description: The same as an `otpauth://totp/...` URI (SHA-1, six digits, 30 seconds), for a QR code.
+    TotpConfirm:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          maxLength: 64
+          writeOnly: true
+    RecoveryCodes:
+      type: object
+      required: [codes]
+      properties:
+        codes:
+          type: array
+          description: Ten codes, each good once for signing in instead of a TOTP code.
+          items:
+            type: string
+
     LinkRequest:
       type: object
       required: [code, device]

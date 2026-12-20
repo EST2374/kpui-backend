@@ -69,7 +69,7 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
 
 ## What is stored, and for how long
 
-What exists today (B1 to B3, B5 to B7, B10, and B11's API tokens and device links). Every row is in the export, and every row of an erased
+What exists today (B1 to B3, B5 to B7, B10, and B11's API tokens, device links and TOTP). Every row is in the export, and every row of an erased
 account is deleted.
 
 | Data | What it holds | Kept |
@@ -78,6 +78,8 @@ account is deleted.
 | Device sessions (`sessions`) | the name and platform the device gave, creation time, the day last seen, SHA-256 hashes of its tokens, expiry and sign-out times | until 30 days after sign-out or expiry |
 | API tokens (`sessions` of kind `token`) | the name and scopes the user gave, creation time, expiry, the day last used, the SHA-256 hash of the token | until 30 days after deletion or expiry |
 | Device links (`device_links`) | SHA-256 hash of the code, the account and the device that showed it, creation and expiry times | until used, replaced or expired (two minutes) |
+| TOTP (`totp`) | the secret of the authenticator app (needed to check codes, never exported), when it was set up and turned on, the time step of the last code used | until turned off or the account is erased |
+| Recovery codes (`recovery_codes`) | SHA-256 hashes of the codes not used yet, creation time | until used, renewed, TOTP is turned off or the account is erased |
 | Used refresh tokens (`used_refresh_tokens`) | SHA-256 hashes, to detect a stolen token used twice | as long as a refresh token is valid (90 days) |
 | Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
 | Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |

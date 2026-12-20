@@ -65,6 +65,15 @@ public object AuthCodes {
     /** The account has [Auth.MAX_API_TOKENS] API tokens already. */
     public const val TOO_MANY_TOKENS: String = "auth.too_many_tokens"
 
+    /** The account signs in with a second factor: the sign-in needs `totp_code`. */
+    public const val TOTP_REQUIRED: String = "auth.totp_required"
+
+    /** The TOTP code or recovery code is wrong or was used already. */
+    public const val TOTP_INVALID: String = "auth.totp_invalid"
+
+    /** TOTP is on already; turn it off first to set it up anew. */
+    public const val TOTP_ENABLED: String = "auth.totp_enabled"
+
     /** The code of a device link is unknown, used or expired. */
     public const val LINK_INVALID: String = "auth.link_invalid"
 }
@@ -94,12 +103,29 @@ public class Auth(
 
     // ---- signing in ----
 
-    /** Signs a device in with a username and password. */
-    public suspend fun login(username: String, password: String, device: DeviceInfo): SessionView {
+    /**
+     * Signs a device in with a username and password, and with [totpCode] (a TOTP code or a
+     * recovery code) if the account has TOTP on. The code is asked for only after the password
+     * was right, so that `auth.totp_required` tells nobody without it whether TOTP is on.
+     */
+    public suspend fun login(username: String, password: String, device: DeviceInfo, totpCode: String? = null): SessionView {
         val account = db.read { findAccount(it, username.lowercase()) }
         val hash = account?.let { found -> db.read { passwordHash(it, found.id) } }
         if (!passwords.verify(password, hash) || account == null) throw unauthorized(AuthCodes.INVALID_CREDENTIALS, "Wrong username or password.")
-        return db.write { createSession(it, account, device) }
+        val outcome = db.write { connection ->
+            val totp = confirmedTotp(connection, account.id)
+            when {
+                totp == null -> SecondFactor.Passed(createSession(connection, account, device))
+                totpCode.isNullOrBlank() -> SecondFactor.Missing
+                useSecondFactor(connection, account.id, totp, totpCode) -> SecondFactor.Passed(createSession(connection, account, device))
+                else -> SecondFactor.Wrong
+            }
+        }
+        return when (outcome) {
+            is SecondFactor.Passed -> outcome.session
+            SecondFactor.Missing -> throw unauthorized(AuthCodes.TOTP_REQUIRED, "This account signs in with a code from its authenticator app too.")
+            SecondFactor.Wrong -> throw unauthorized(AuthCodes.TOTP_INVALID, "The code is wrong or was used already.")
+        }
     }
 
     /** Creates an account with an invite (or the setup token) and signs the device in. */
@@ -267,7 +293,7 @@ public class Auth(
             val view = session.tokenView()
             ExportedApiToken(view.id, view.name, view.scopes, view.createdAt, view.expiresAt, view.lastUsedOn, session.revokedAt?.let { Instant.ofEpochMilli(it).toString() })
         }
-        AccountExport(view(connection, account), devices, invites, tokens)
+        AccountExport(view(connection, account), devices, invites, tokens, totpStatus(connection, account.id).takeIf { it.enabled })
     }
 
     /**
@@ -345,6 +371,75 @@ public class Auth(
         db.write { connection ->
             ownSession(connection, principal, tokenId, TOKEN)
             revoke(connection, tokenId)
+        }
+    }
+
+    // ---- TOTP ----
+
+    /** Whether [principal]'s account has TOTP on, and how many recovery codes are left. */
+    public suspend fun totpStatus(principal: Principal): TotpStatus = db.read { totpStatus(it, principal.accountId) }
+
+    /**
+     * Starts setting TOTP up for [principal]'s account: a new secret, replacing a pending one.
+     * It takes effect with [confirmTotp]. A 409 with `auth.totp_enabled` while TOTP is on.
+     */
+    public suspend fun startTotp(principal: Principal, password: String): TotpSetup {
+        if (!checkPassword(principal, password)) throw passwordMismatch()
+        val secret = Totp.newSecret()
+        val username = db.write { connection ->
+            if (confirmedTotp(connection, principal.accountId) != null) throw totpEnabled()
+            connection.update("DELETE FROM totp WHERE account_id = ?", principal.accountId.toString())
+            connection.update(
+                "INSERT INTO totp (account_id, secret, created_at) VALUES (?, ?, ?)",
+                principal.accountId.toString(), secret, now(),
+            )
+            accountById(connection, principal.accountId)?.username ?: error("A principal without an account")
+        }
+        return TotpSetup(secret, Totp.uri(secret, TOTP_ISSUER, username))
+    }
+
+    /**
+     * Turns TOTP on with the first [code] of the authenticator app, and returns the account's
+     * recovery codes. A wrong code is a 403 with `auth.totp_invalid`; without a pending setup,
+     * a 404.
+     */
+    public suspend fun confirmTotp(principal: Principal, code: String): RecoveryCodes {
+        val now = clock.instant()
+        val confirmed = db.write { connection ->
+            val pending = connection.queryOne(
+                "SELECT secret FROM totp WHERE account_id = ? AND confirmed_at IS NULL",
+                principal.accountId.toString(),
+            ) { it.getString(1) } ?: return@write null
+            val step = Totp.match(pending, code.trim(), now.epochSecond, null) ?: return@write false
+            connection.update(
+                "UPDATE totp SET confirmed_at = ?, last_step = ? WHERE account_id = ?",
+                now.toEpochMilli(), step, principal.accountId.toString(),
+            )
+            replaceRecoveryCodes(connection, principal.accountId)
+        }
+        return when (confirmed) {
+            null -> throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No TOTP setup was started."))
+            false -> throw ProblemException(Problem(title = "Wrong code", status = 403, code = AuthCodes.TOTP_INVALID, detail = "The code is wrong. Check the time of the device."))
+            else -> confirmed as RecoveryCodes
+        }
+    }
+
+    /** New recovery codes for [principal]'s account, replacing all earlier ones; TOTP must be on. */
+    public suspend fun renewRecoveryCodes(principal: Principal, password: String): RecoveryCodes {
+        if (!checkPassword(principal, password)) throw passwordMismatch()
+        return db.write { connection ->
+            confirmedTotp(connection, principal.accountId) ?: throw totpOff()
+            replaceRecoveryCodes(connection, principal.accountId)
+        }
+    }
+
+    /** Turns TOTP off for [principal]'s account (a pending setup too), with its recovery codes. */
+    public suspend fun disableTotp(principal: Principal, password: String) {
+        if (!checkPassword(principal, password)) throw passwordMismatch()
+        db.write { connection ->
+            val removed = connection.update("DELETE FROM totp WHERE account_id = ?", principal.accountId.toString())
+            connection.update("DELETE FROM recovery_codes WHERE account_id = ?", principal.accountId.toString())
+            if (removed == 0) throw totpOff()
         }
     }
 
@@ -431,6 +526,55 @@ public class Auth(
     }
 
     // ---- inside transactions ----
+
+    /** The secret of the account's TOTP and the step of the last code used, if TOTP is on. */
+    private fun confirmedTotp(connection: Connection, accountId: UUID): Pair<String, Long?>? =
+        connection.queryOne(
+            "SELECT secret, last_step FROM totp WHERE account_id = ? AND confirmed_at IS NOT NULL",
+            accountId.toString(),
+        ) { it.getString(1) to it.getLongOrNull("last_step") }
+
+    /**
+     * Whether [code] is a TOTP code after the last one used, or an unused recovery code; uses it
+     * up either way. The update is conditional, so that two sign-ins with one code cannot both pass.
+     */
+    private fun useSecondFactor(connection: Connection, accountId: UUID, totp: Pair<String, Long?>, code: String): Boolean {
+        val compact = code.filter { it.isLetterOrDigit() }
+        val step = Totp.match(totp.first, compact, clock.instant().epochSecond, totp.second)
+        if (step != null) {
+            return connection.update(
+                "UPDATE totp SET last_step = ? WHERE account_id = ? AND (last_step IS NULL OR last_step < ?)",
+                step, accountId.toString(), step,
+            ) == 1
+        }
+        if (compact.length != RECOVERY_CODE_LENGTH) return false
+        return connection.update(
+            "DELETE FROM recovery_codes WHERE code_hash = ? AND account_id = ?",
+            Tokens.hash(compact.lowercase()), accountId.toString(),
+        ) == 1
+    }
+
+    private fun replaceRecoveryCodes(connection: Connection, accountId: UUID): RecoveryCodes {
+        connection.update("DELETE FROM recovery_codes WHERE account_id = ?", accountId.toString())
+        val codes = List(RECOVERY_CODES) { Totp.base32(ByteArray(10).also(random::nextBytes)).lowercase() }
+        for (code in codes) {
+            connection.update(
+                "INSERT INTO recovery_codes (code_hash, account_id, created_at) VALUES (?, ?, ?)",
+                Tokens.hash(code), accountId.toString(), now(),
+            )
+        }
+        // Shown in groups of four, which are easier to copy; any grouping is accepted.
+        return RecoveryCodes(codes.map { it.chunked(4).joinToString("-") })
+    }
+
+    private fun totpStatus(connection: Connection, accountId: UUID): TotpStatus {
+        val enabledAt = connection.queryOne(
+            "SELECT confirmed_at FROM totp WHERE account_id = ? AND confirmed_at IS NOT NULL",
+            accountId.toString(),
+        ) { it.getLong(1) } ?: return TotpStatus(enabled = false)
+        val left = connection.queryOne("SELECT COUNT(*) FROM recovery_codes WHERE account_id = ?", accountId.toString()) { it.getInt(1) } ?: 0
+        return TotpStatus(enabled = true, enabledAt = Instant.ofEpochMilli(enabledAt).toString(), recoveryCodesLeft = left)
+    }
 
     private fun createSession(connection: Connection, account: AccountRecord, device: DeviceInfo): SessionView {
         val id = ids.next()
@@ -580,6 +724,12 @@ public class Auth(
         )
     }
 
+    private sealed interface SecondFactor {
+        class Passed(val session: SessionView) : SecondFactor
+        data object Missing : SecondFactor
+        data object Wrong : SecondFactor
+    }
+
     private sealed interface RefreshOutcome {
         class Refreshed(val session: SessionView) : RefreshOutcome
         class Failed(val code: String) : RefreshOutcome
@@ -624,6 +774,25 @@ public class Auth(
          * from a device's token; the rest is a [Tokens.next].
          */
         public const val TOKEN_PREFIX: String = "kpui_pat_"
+
+        /** How many recovery codes an account gets. */
+        public const val RECOVERY_CODES: Int = 10
+
+        /** The characters of a recovery code: 80 random bits in base32. */
+        private const val RECOVERY_CODE_LENGTH = 16
+
+        /** The issuer authenticator apps show beside the account. */
+        private const val TOTP_ISSUER = "kpui"
+
+        private val random = java.security.SecureRandom()
+
+        private fun totpEnabled() = ProblemException(
+            Problem(title = "TOTP is on", status = 409, code = AuthCodes.TOTP_ENABLED, detail = "Turn TOTP off before setting it up anew."),
+        )
+
+        private fun totpOff() = ProblemException(
+            Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "TOTP is not on for this account."),
+        )
 
         private const val DEVICE = "device"
         private const val TOKEN = "token"

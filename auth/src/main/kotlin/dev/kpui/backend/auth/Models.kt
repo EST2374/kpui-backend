@@ -22,13 +22,28 @@ public object Roles {
     public val ALL: Set<String> = setOf(ADMIN, MEMBER)
 }
 
+/**
+ * The scopes of API tokens (`ApiTokenScope`). A device session may do everything; an API token
+ * only what its scopes allow, and nothing that manages the account (docs/architecture.md).
+ */
+public object Scopes {
+    /** Read the spaces the account can read: changes, the events stream, spaces, blobs. */
+    public const val SYNC_READ: String = "sync:read"
+
+    /** Change entities and upload blobs (but not manage spaces). */
+    public const val SYNC_WRITE: String = "sync:write"
+
+    /** Both. */
+    public val ALL: Set<String> = setOf(SYNC_READ, SYNC_WRITE)
+}
+
 /** `DeviceInfo`: how a device names itself when it signs in. */
 @Serializable
 public data class DeviceInfo(val name: String, val platform: String)
 
-/** `LoginRequest`. */
+/** `LoginRequest`; [totpCode] is a TOTP code or a recovery code, for accounts that have TOTP. */
 @Serializable
-public data class LoginRequest(val username: String, val password: String, val device: DeviceInfo) {
+public data class LoginRequest(val username: String, val password: String, val device: DeviceInfo, val totpCode: String? = null) {
     override fun toString(): String = "LoginRequest(username=$username, device=$device)"
 }
 
@@ -93,12 +108,99 @@ public data class SessionView(
     override fun toString(): String = "SessionView(account=${account.id}, device=${device.id})"
 }
 
+/** `ApiTokenCreate`: a new API token for a script. */
+@Serializable
+public data class ApiTokenCreate(
+    val name: String,
+    val scopes: List<String>,
+    val expiresInDays: Int,
+    val password: String,
+) {
+    override fun toString(): String = "ApiTokenCreate(name=$name, scopes=$scopes, expiresInDays=$expiresInDays)"
+}
+
+/** `ApiToken`: an API token as its account sees it, without the token. */
+@Serializable
+public data class ApiTokenView(
+    val id: String,
+    val name: String,
+    val scopes: List<String>,
+    val createdAt: String,
+    val expiresAt: String,
+    val lastUsedOn: String,
+)
+
+/** `ApiTokenList`. */
+@Serializable
+public data class ApiTokenList(val items: List<ApiTokenView>)
+
+/** `NewApiToken`: the answer to creating one, the only time the token itself is shown. */
+@Serializable
+public data class NewApiToken(val token: String, val apiToken: ApiTokenView) {
+    override fun toString(): String = "NewApiToken(${apiToken.id})"
+}
+
+/** `DeviceLink`: a code for signing in a new device, shown as a QR code. */
+@Serializable
+public data class DeviceLinkView(val code: String, val expiresAt: String) {
+    override fun toString(): String = "DeviceLinkView(expiresAt=$expiresAt)"
+}
+
+/** `LinkRequest`: a new device trades the code of a [DeviceLinkView] for a session. */
+@Serializable
+public data class LinkRequest(val code: String, val device: DeviceInfo) {
+    override fun toString(): String = "LinkRequest(device=$device)"
+}
+
+/** `ConfirmPassword`: the password again, for a step that needs it. */
+@Serializable
+public data class ConfirmPassword(val password: String) {
+    override fun toString(): String = "ConfirmPassword"
+}
+
+/** `TotpStatus`: whether the account signs in with a TOTP code. */
+@Serializable
+public data class TotpStatus(val enabled: Boolean, val enabledAt: String? = null, val recoveryCodesLeft: Int = 0)
+
+/** `TotpSetup`: the secret of a TOTP setup, to put into an authenticator app, shown once. */
+@Serializable
+public data class TotpSetup(val secret: String, val otpauthUri: String) {
+    override fun toString(): String = "TotpSetup"
+}
+
+/** `TotpConfirm`: the first code of the authenticator app, which turns TOTP on. */
+@Serializable
+public data class TotpConfirm(val code: String) {
+    override fun toString(): String = "TotpConfirm"
+}
+
+/** `RecoveryCodes`: codes for signing in without the authenticator, each once, shown once. */
+@Serializable
+public data class RecoveryCodes(val codes: List<String>) {
+    override fun toString(): String = "RecoveryCodes(${codes.size})"
+}
+
 /** What the auth module exports of an account (`account.json` in the export). */
 @Serializable
 public data class AccountExport(
     val account: AccountView,
     val devices: List<ExportedDevice>,
     val invitesCreated: List<ExportedInvite>,
+    val apiTokens: List<ExportedApiToken> = emptyList(),
+    /** Whether TOTP is on, without the secret or the recovery codes. */
+    val totp: TotpStatus? = null,
+)
+
+/** An API token in the export, without its secret. */
+@Serializable
+public data class ExportedApiToken(
+    val id: String,
+    val name: String,
+    val scopes: List<String>,
+    val createdAt: String,
+    val expiresAt: String,
+    val lastUsedOn: String,
+    val revokedAt: String? = null,
 )
 
 /** A device session in the export, revoked ones included. */

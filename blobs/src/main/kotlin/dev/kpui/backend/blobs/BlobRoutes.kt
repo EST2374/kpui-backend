@@ -1,6 +1,8 @@
 package dev.kpui.backend.blobs
 
 import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.Scopes
+import dev.kpui.backend.auth.TokenAccess
 import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.principal
 import dev.kpui.backend.core.Problem
@@ -41,7 +43,7 @@ public const val UPLOADS_PATH: String = "/api/v1/uploads/"
 public fun Blobs.install(routing: Route, auth: Auth) {
     val blobs = this
     routing.route("/api/v1") {
-        authenticated(auth, limitPerSession = true) {
+        authenticated(auth, limitPerSession = true, tokens = TokenAccess.scoped(Scopes.SYNC_READ, Scopes.SYNC_WRITE)) {
             post("/spaces/{space_id}/uploads") {
                 val spaceId = call.parameters["space_id"]!!
                 val request = call.receive<UploadRequest>()
@@ -54,7 +56,7 @@ public fun Blobs.install(routing: Route, auth: Auth) {
                 call.respond(if (created) HttpStatusCode.Created else HttpStatusCode.OK, upload)
             }
         }
-        authenticated(auth) {
+        authenticated(auth, tokens = TokenAccess.scoped(Scopes.SYNC_READ, Scopes.SYNC_WRITE)) {
             get("/uploads/{upload_id}") {
                 val id = uploadId(call.parameters["upload_id"]!!)
                 val upload = blobs.upload(call.principal, id)

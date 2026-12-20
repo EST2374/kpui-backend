@@ -1,6 +1,7 @@
 package dev.kpui.backend.privacy
 
 import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.ConfirmPassword
 import dev.kpui.backend.auth.RequestLimiter
 import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.principal
@@ -19,16 +20,10 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
-import kotlinx.serialization.Serializable
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** `ConfirmPassword`. */
-@Serializable
-public data class ConfirmPassword(val password: String) {
-    override fun toString(): String = "ConfirmPassword"
-}
 
 /**
  * `POST /api/v1/account/export` and `DELETE /api/v1/account`. Exports are limited to a few an

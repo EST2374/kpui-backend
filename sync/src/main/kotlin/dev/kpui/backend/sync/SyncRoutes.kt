@@ -1,6 +1,8 @@
 package dev.kpui.backend.sync
 
 import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.Scopes
+import dev.kpui.backend.auth.TokenAccess
 import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.limitParameter
 import dev.kpui.backend.auth.principal
@@ -31,7 +33,7 @@ public const val PUSH_BODY_LIMIT: Long = 16L * 1024 * 1024
 public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 25.seconds) {
     val engine = this
     routing.route("/api/v1") {
-        authenticated(auth) {
+        authenticated(auth, tokens = TokenAccess.scoped(Scopes.SYNC_READ, Scopes.SYNC_WRITE)) {
             get("/spaces") {
                 val cursor = call.request.queryParameters["cursor"]
                 validate { check("cursor", cursor == null || cursor.length <= 1024) { "is too long" } }
@@ -76,7 +78,7 @@ public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 
                 }
             }
         }
-        authenticated(auth, limitPerSession = true) {
+        authenticated(auth, limitPerSession = true, tokens = TokenAccess.scoped(Scopes.SYNC_READ, Scopes.SYNC_WRITE)) {
             get("/sync/changes") {
                 val parameters = call.request.queryParameters
                 val token = parameters["token"]

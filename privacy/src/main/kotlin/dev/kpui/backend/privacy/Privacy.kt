@@ -3,14 +3,11 @@ package dev.kpui.backend.privacy
 import dev.kpui.backend.auth.AccountData
 import dev.kpui.backend.auth.AccountExport
 import dev.kpui.backend.auth.Auth
-import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.blobs.BlobInfo
 import dev.kpui.backend.blobs.Blobs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import dev.kpui.backend.core.Problem
-import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.sync.Entity
 import dev.kpui.backend.sync.RememberedResult
@@ -90,7 +87,7 @@ public class Privacy(
      */
     public suspend fun erase(principal: Principal, password: String) {
         if (!auth.checkPassword(principal, password)) {
-            throw ProblemException(Problem(title = "Wrong password", status = 403, code = AuthCodes.PASSWORD_MISMATCH, detail = "The password does not match the account."))
+            throw Auth.passwordMismatch()
         }
         val erased = db.write { connection ->
             sync.eraseSpacesOf(connection, principal.accountId).also {

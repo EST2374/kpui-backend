@@ -3,6 +3,8 @@ package dev.kpui.backend.server
 import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
+import dev.kpui.backend.auth.Totp
+import dev.kpui.backend.auth.TotpSetup
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.db.queryOne
@@ -100,6 +102,23 @@ class PrivacyTest {
         val bob = signIn("bob")
         note(alice, "Alice's")
         note(bob, "Bob's")
+        // A script's token and an open device link of Alice's go with her too.
+        client.post("/api/v1/tokens") {
+            bearerAuth(alice.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"Backup","scopes":["sync:read"],"expires_in_days":30,"password":"alice-password"}""")
+        }
+        client.post("/api/v1/devices/link") { bearerAuth(alice.accessToken) }
+        val totp = client.post("/api/v1/account/totp") {
+            bearerAuth(alice.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"password":"alice-password"}""")
+        }.body<TotpSetup>()
+        client.post("/api/v1/account/totp/confirm") {
+            bearerAuth(alice.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"code":"${Totp.code(totp.secret, Totp.step(clock.instant().epochSecond))}"}""")
+        }
 
         val wrong = erase(alice, "not-the-password")
         assertEquals(HttpStatusCode.Forbidden, wrong.status)
@@ -108,12 +127,12 @@ class PrivacyTest {
         assertEquals(HttpStatusCode.NoContent, erase(alice, "alice-password").status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/account") { bearerAuth(alicePhone.accessToken) }.status, "every device is out")
         val left = db.read { connection ->
-            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results").associateWith { table ->
+            listOf("accounts", "sessions", "spaces", "space_members", "entities", "mutation_results", "device_links", "totp", "recovery_codes").associateWith { table ->
                 connection.queryOne("SELECT COUNT(*) FROM $table") { it.getInt(1) }
             }
         }
         // Only Bob is left: his account, session, space, membership, note and its result.
-        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1), left)
+        assertEquals(mapOf("accounts" to 1, "sessions" to 1, "spaces" to 1, "space_members" to 1, "entities" to 1, "mutation_results" to 1, "device_links" to 0, "totp" to 0, "recovery_codes" to 0), left)
         assertEquals(HttpStatusCode.OK, client.get("/api/v1/account") { bearerAuth(bob.accessToken) }.status)
     }
 

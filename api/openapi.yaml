@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.4.0
+  version: 0.6.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -16,7 +16,8 @@ info:
       tolerate unknown values of enums marked as extensible.
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
-    B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10).
+    B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
+    QR code (B11). 0.6.x: TOTP as a second factor (B11).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -32,7 +33,16 @@ tags:
   - name: account
     description: The signed-in account, its export and its erasure.
   - name: devices
-    description: The account's device sessions.
+    description: The account's device sessions, and adding one by QR code.
+  - name: tokens
+    description: |
+      API tokens for scripts (B11): made by a signed-in device with the password, with scopes
+      and an expiry of at most a year. A token is sent like an access token
+      (`Authorization: Bearer kpui_pat_...`). It may read and change data as its scopes allow
+      (`sync:read`: changes, the events stream, spaces, blobs; `sync:write`: pushing changes and
+      uploading blobs) and read the account, but nothing else: the account, its devices, its
+      tokens, push, export and erasure, and managing spaces need a device. Anything else is a
+      403 with `auth.scope_missing`.
   - name: spaces
     description: |
       Containers of synced data and their members. Every account has a personal space; shared
@@ -94,7 +104,12 @@ paths:
       operationId: login
       tags: [auth]
       summary: Sign in a device with a username and a password.
-      description: Creates a device session and returns its tokens. Rate-limited per client address and per username.
+      description: |
+        Creates a device session and returns its tokens. Rate-limited per client address and
+        per username. An account with TOTP on also needs `totp_code` (a code of its
+        authenticator app or a recovery code): without it, a right password answers 401 with
+        `auth.totp_required` (not counted as a failure), so the app asks for the code and signs
+        in again; a wrong or used code is a 401 with `auth.totp_invalid`.
       security: []
       requestBody:
         required: true
@@ -180,12 +195,15 @@ paths:
           description: Signed out; both tokens are invalid.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/v1/account:
     get:
       operationId: getAccount
       tags: [account]
       summary: The signed-in account.
+      description: Any API token may read it, whatever its scopes (it names the personal space).
       responses:
         "200":
           description: The account.
@@ -240,6 +258,137 @@ paths:
                 contentMediaType: application/zip
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/account/totp:
+    get:
+      operationId: getTotpStatus
+      tags: [account]
+      summary: Whether the account signs in with a TOTP code.
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TotpStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: startTotp
+      tags: [account]
+      summary: Start setting up TOTP; it takes effect with `confirmTotp`.
+      description: |
+        Makes a secret for an authenticator app (shown once, also as an `otpauth://` URI for a
+        QR code) and replaces a pending one. Requires the password again (403 with
+        `auth.password_mismatch`, counted as a failed sign-in). 409 with `auth.totp_enabled`
+        while TOTP is on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "201":
+          description: The secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TotpSetup"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      operationId: disableTotp
+      tags: [account]
+      summary: Turn TOTP off, with the password again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "204":
+          description: Off; the recovery codes are gone too.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/account/totp/confirm:
+    post:
+      operationId: confirmTotp
+      tags: [account]
+      summary: Turn TOTP on with the first code of the authenticator app.
+      description: |
+        Answers the account's recovery codes, only this once. A wrong code is a 403 with
+        `auth.totp_invalid`; without a pending setup, 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TotpConfirm"
+      responses:
+        "200":
+          description: TOTP is on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/account/totp/recovery-codes:
+    post:
+      operationId: renewRecoveryCodes
+      tags: [account]
+      summary: New recovery codes, replacing the earlier ones, with the password again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmPassword"
+      responses:
+        "200":
+          description: The new codes, only this once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -262,6 +411,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/devices/current:
     get:
       operationId: getCurrentDevice
@@ -276,6 +427,8 @@ paths:
                 $ref: "#/components/schemas/Device"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/devices/{device_id}:
     parameters:
       - name: device_id
@@ -304,6 +457,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -315,6 +470,129 @@ paths:
           description: Revoked.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/auth/link:
+    post:
+      operationId: linkDevice
+      tags: [auth]
+      summary: Sign in a new device with the code a signed-in one shows as a QR code.
+      description: |
+        The code comes from `createDeviceLink` on a device of the account and signs in one
+        device, once, within two minutes; the device that showed it must still be signed in. A
+        wrong, used or expired code is a 403 with `auth.link_invalid` and counts against the
+        client address (429 after a few).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkRequest"
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/devices/link:
+    post:
+      operationId: createDeviceLink
+      tags: [devices]
+      summary: A code that signs a new device in to this account, to show as a QR code.
+      description: |
+        Valid for two minutes and for one device; a new code replaces this device's earlier
+        one. The app shows the server's address and the code as a QR code (the kpui apps use
+        `kpui-link:<server address>#<code>`), and the new device sends the code to `linkDevice`.
+      responses:
+        "201":
+          description: The code, only this once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceLink"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/tokens:
+    get:
+      operationId: listApiTokens
+      tags: [tokens]
+      summary: The account's API tokens, without the tokens themselves.
+      description: Expired tokens are listed until the retention job removes them (30 days).
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTokenList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createApiToken
+      tags: [tokens]
+      summary: Make an API token for a script.
+      description: |
+        Requires the password again: a wrong one is a 403 with `auth.password_mismatch` and
+        counts as a failed sign-in of the account (429 after a few). An account has at most 50
+        tokens that are neither deleted nor expired (409 with `auth.too_many_tokens`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiTokenCreate"
+      responses:
+        "201":
+          description: The token, only this once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewApiToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/tokens/{token_id}:
+    parameters:
+      - name: token_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Id"
+    delete:
+      operationId: deleteApiToken
+      tags: [tokens]
+      summary: Delete an API token; it stops working at once.
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -337,6 +615,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
     post:
       operationId: createSpace
       tags: [spaces]
@@ -359,6 +639,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/join:
@@ -410,6 +692,8 @@ paths:
                 $ref: "#/components/schemas/Space"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     patch:
@@ -472,6 +756,8 @@ paths:
                 $ref: "#/components/schemas/MemberList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/spaces/{space_id}/members/{account_id}:
@@ -660,6 +946,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/sync/push:
@@ -691,6 +979,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
@@ -718,6 +1008,8 @@ paths:
                 $ref: "#/components/schemas/ChangeEvent"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/account/storage:
     get:
       operationId: getStorage
@@ -732,6 +1024,8 @@ paths:
                 $ref: "#/components/schemas/Storage"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/spaces/{space_id}/uploads:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -970,6 +1264,8 @@ paths:
                 $ref: "#/components/schemas/PushConfig"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/devices/current/push:
@@ -986,6 +1282,8 @@ paths:
                 $ref: "#/components/schemas/PushSubscription"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -1018,6 +1316,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     delete:
@@ -1030,6 +1330,8 @@ paths:
           description: The device gets no push messages any more.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/devices/current/push/test:
@@ -1046,6 +1348,8 @@ paths:
           description: The push server took the message.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -1058,7 +1362,9 @@ components:
     bearer:
       type: http
       scheme: bearer
-      description: An opaque access token from login, register or refresh.
+      description: |
+        An opaque access token from login, register, refresh or a device link, or an API token
+        (`kpui_pat_...`) with its scopes.
 
   parameters:
     SpaceId:
@@ -1099,7 +1405,9 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: Not allowed, for example an invalid invite or a wrong password confirmation.
+      description: |
+        Not allowed, for example an invalid invite, a wrong password confirmation, or an API
+        token without the scope the route needs (`auth.scope_missing`).
       content:
         application/problem+json:
           schema:
@@ -1201,7 +1509,9 @@ components:
             `request.invalid`, `request.too_large`, `request.method_not_allowed`,
             `internal`, `auth.invalid_credentials`,
             `auth.token_expired`, `auth.session_revoked`, `auth.invite_invalid`,
-            `auth.username_taken`, `auth.password_mismatch`, `rate_limited`, `not_found`,
+            `auth.username_taken`, `auth.password_mismatch`, `auth.scope_missing`,
+            `auth.too_many_tokens`, `auth.link_invalid`, `auth.totp_required`,
+            `auth.totp_invalid`, `auth.totp_enabled`, `rate_limited`, `not_found`,
             `sync.no_access`, `sync.payload_invalid`, `sync.payload_too_large`,
             `sync.unknown_collection`, `sync.blob_missing`, `blobs.too_large`,
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
@@ -1253,6 +1563,14 @@ components:
           writeOnly: true
         device:
           $ref: "#/components/schemas/DeviceInfo"
+        totp_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          writeOnly: true
+          description: |
+            For accounts with TOTP on: six digits from the authenticator app, or a recovery
+            code (dashes and spaces are ignored).
     RegisterRequest:
       type: object
       required: [invite_token, username, display_name, password, device]
@@ -1346,6 +1664,133 @@ components:
         current:
           type: boolean
           description: True for the device that made this request.
+    TotpStatus:
+      type: object
+      required: [enabled, recovery_codes_left]
+      properties:
+        enabled:
+          type: boolean
+        enabled_at:
+          $ref: "#/components/schemas/Timestamp"
+        recovery_codes_left:
+          type: integer
+          minimum: 0
+    TotpSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret:
+          type: string
+          description: Base32, for typing into an authenticator app.
+        otpauth_uri:
+          type: string
+          description: The same as an `otpauth://totp/...` URI (SHA-1, six digits, 30 seconds), for a QR code.
+    TotpConfirm:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          maxLength: 64
+          writeOnly: true
+    RecoveryCodes:
+      type: object
+      required: [codes]
+      properties:
+        codes:
+          type: array
+          description: Ten codes, each good once for signing in instead of a TOTP code.
+          items:
+            type: string
+
+    LinkRequest:
+      type: object
+      required: [code, device]
+      properties:
+        code:
+          type: string
+          maxLength: 256
+          writeOnly: true
+        device:
+          $ref: "#/components/schemas/DeviceInfo"
+    DeviceLink:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code:
+          type: string
+          description: Single use; only its hash is stored.
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+
+    ApiTokenScope:
+      type: string
+      description: |
+        What an API token may do. Extensible: clients must tolerate unknown values.
+        `sync:read`: changes, the events stream, spaces, blobs. `sync:write`: pushing changes
+        and uploading blobs.
+      enum: ["sync:read", "sync:write"]
+    ApiTokenCreate:
+      type: object
+      required: [name, scopes, expires_in_days, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: What the token is for, for example "Backup script".
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/ApiTokenScope"
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+    ApiToken:
+      type: object
+      required: [id, name, scopes, created_at, expires_at, last_used_on]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        name:
+          type: string
+        scopes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiTokenScope"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+        last_used_on:
+          type: string
+          format: date
+          description: The day only, as for devices.
+    ApiTokenList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiToken"
+    NewApiToken:
+      type: object
+      required: [token, api_token]
+      properties:
+        token:
+          type: string
+          description: Starts with `kpui_pat_`. Only its hash is stored, so it is shown once.
+        api_token:
+          $ref: "#/components/schemas/ApiToken"
+
     DeviceUpdate:
       type: object
       required: [name]

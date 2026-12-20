@@ -1,6 +1,8 @@
 package dev.kpui.backend.sync
 
 import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.Scopes
+import dev.kpui.backend.auth.TokenAccess
 import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.principal
 import dev.kpui.backend.core.Problem
@@ -43,7 +45,8 @@ public fun Spaces.install(routing: Route, auth: Auth) {
                 call.respond(HttpStatusCode.Created, spaces.invite(call.principal, call.id("space_id"), request.role))
             }
         }
-        authenticated(auth) {
+        // A token reads spaces; managing them (members, invitations, deleting) needs a device.
+        authenticated(auth, tokens = TokenAccess.scoped(Scopes.SYNC_READ, null)) {
             get("/{space_id}") { call.respond(spaces.get(call.principal, call.id("space_id"))) }
             patch("/{space_id}") {
                 val request = call.receive<SpaceName>()

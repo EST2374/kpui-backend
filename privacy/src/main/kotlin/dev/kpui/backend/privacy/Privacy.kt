@@ -1,5 +1,6 @@
 package dev.kpui.backend.privacy
 
+import dev.kpui.backend.auth.AccountData
 import dev.kpui.backend.auth.AccountExport
 import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.AuthCodes
@@ -40,12 +41,14 @@ public class Privacy(
     private val blobs: Blobs? = null,
     /** Shared spaces, for the invitations the account made; null where there are none. */
     private val spaces: Spaces? = null,
+    /** What the feature modules keep about accounts in tables of their own (push endpoints). */
+    private val parts: List<AccountData> = emptyList(),
 ) {
     /**
      * Writes the export of [principal]'s account to [out] as a ZIP: `account.json` (the account,
      * its devices, the invites it made), `spaces.json`, one `entities/<space id>.json` per space
      * with every entity in it (tombstones included) and its blobs under `blobs/`,
-     * `mutation-results.json`, and a README.
+     * `mutation-results.json`, the files of the feature modules, and a README.
      */
     public suspend fun export(principal: Principal, out: OutputStream) {
         val zip = ZipOutputStream(out)
@@ -73,6 +76,9 @@ public class Privacy(
         }
         val results = sync.mutationResultsOf(principal.accountId)
         zip.entry("mutation-results.json") { it.write(json.encodeToString(ListSerializer(RememberedResult.serializer()), results).toByteArray()) }
+        for (part in parts) {
+            for ((name, text) in part.exportFiles(principal.accountId)) zip.entry(name) { it.write(text.toByteArray()) }
+        }
         zip.finish()
         zip.flush()
     }
@@ -135,6 +141,9 @@ public class Privacy(
             blobs/<space>.json     the files and photos stored in each space, by SHA-256 and size
             blobs/<space>/<sha256> each of them, byte for byte as uploaded (encrypted ones stay
                                    encrypted); the items in entities/ name them in "blob_refs"
+            push-subscriptions.json where the server sends push messages for your devices, if any
+                                   registered an endpoint (without the encryption keys, which
+                                   only that device can use)
 
             Not included: your password and your devices' tokens. The server keeps only hashes of
             them, which are useless outside it.

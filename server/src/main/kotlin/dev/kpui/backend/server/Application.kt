@@ -19,6 +19,9 @@ import dev.kpui.backend.privacy.Privacy
 import dev.kpui.backend.privacy.Retention
 import dev.kpui.backend.privacy.RetentionConfig
 import dev.kpui.backend.privacy.install
+import dev.kpui.backend.push.Push
+import dev.kpui.backend.push.PushConfig
+import dev.kpui.backend.push.install
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
 import dev.kpui.backend.sync.Spaces
@@ -61,6 +64,8 @@ public class Services(
     uploadsDir: Path = Files.createTempDirectory("kpui-uploads"),
     /** The limits of blobs: size, quota, how long an idle upload is kept. */
     blobsConfig: BlobsConfig = BlobsConfig(),
+    /** Which push endpoints the server posts to, and how often. */
+    pushConfig: PushConfig = PushConfig(),
 ) {
     /** Accounts, device sessions and invites. */
     public val auth: Auth = Auth(db, clock, passwords)
@@ -74,11 +79,14 @@ public class Services(
     /** Shared spaces: members, roles, invitations. Deleting one deletes its blobs' bytes too. */
     public val spaces: Spaces = Spaces(db, sync, clock, onDeleted = { blobs.forgetSpaces(it) })
 
+    /** Push messages to devices without an open events stream; `main` starts its sending. */
+    public val push: Push = Push(db, sync, clock, pushConfig)
+
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces)
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces)
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push))
 }
 
 /**
@@ -134,5 +142,6 @@ public fun Application.kpuiModule(services: Services) {
         services.spaces.install(this, services.auth)
         services.blobs.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)
+        services.push.install(this, services.auth, services.clock)
     }
 }

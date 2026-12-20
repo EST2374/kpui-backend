@@ -17,6 +17,7 @@ dependencies {
     implementation(project(":blobs"))
     implementation(project(":notes"))
     implementation(project(":privacy"))
+    implementation(project(":push"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

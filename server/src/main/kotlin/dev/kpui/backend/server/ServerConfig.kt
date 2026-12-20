@@ -6,6 +6,7 @@ import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.db.DatabaseConfig
 import dev.kpui.backend.privacy.RetentionConfig
+import dev.kpui.backend.push.PushConfig
 import java.io.File
 import java.nio.file.Path
 
@@ -44,7 +45,8 @@ KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED, KPUI_RETENTION_UNREFERE
 (durations such as 90d), KPUI_BLOBS_STORE (file or s3), KPUI_BLOBS_MAX_SIZE, KPUI_BLOBS_QUOTA
 (sizes such as 10G; 0: none), KPUI_S3_ENDPOINT, KPUI_S3_REGION, KPUI_S3_BUCKET,
 KPUI_S3_ACCESS_KEY, KPUI_S3_SECRET_KEY (or KPUI_S3_SECRET_KEY_FILE), KPUI_S3_PREFIX,
-KPUI_S3_PATH_STYLE."""
+KPUI_S3_PATH_STYLE, KPUI_PUSH_ALLOWED_HOSTS (comma-separated), KPUI_PUSH_MIN_INTERVAL,
+KPUI_PUSH_CONTACT."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -90,6 +92,8 @@ public data class ServerConfig(
     val blobs: BlobsConfig = BlobsConfig(),
     /** The S3 store for blobs, or null to keep them in [dataDir]'s `blobs`. */
     val s3: S3Config? = null,
+    /** Which push endpoints the server posts to, and how often. */
+    val push: PushConfig = PushConfig(),
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -116,6 +120,9 @@ public data class ServerConfig(
             "KPUI_S3_SECRET_KEY" to "kpui.blobs.s3.secret-key",
             "KPUI_S3_PREFIX" to "kpui.blobs.s3.prefix",
             "KPUI_S3_PATH_STYLE" to "kpui.blobs.s3.path-style",
+            "KPUI_PUSH_ALLOWED_HOSTS" to "kpui.push.allowed-hosts",
+            "KPUI_PUSH_MIN_INTERVAL" to "kpui.push.min-interval",
+            "KPUI_PUSH_CONTACT" to "kpui.push.contact",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -176,6 +183,13 @@ public data class ServerConfig(
                     )
                     else -> throw IllegalArgumentException("kpui.blobs.store is file or s3, not $store")
                 },
+                push = PushConfig(
+                    allowedHosts = config.getString("push.allowed-hosts").split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
+                    minInterval = config.getDuration("push.min-interval"),
+                    contact = config.getString("push.contact").trim().ifEmpty { null }?.also {
+                        require(it.startsWith("mailto:") || it.startsWith("https://")) { "kpui.push.contact is a mailto: or https: address" }
+                    },
+                ),
             )
         }
     }

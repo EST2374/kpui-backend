@@ -23,7 +23,7 @@ keeps the app's side.
 - [x] B7 Shared spaces for a family · Depends on: B2
 - [ ] B8 Files (Drive) · Depends on: B6
 - [ ] B9 Photos: backup, albums, thumbnails, EXIF · Depends on: B6
-- [ ] B10 Push without Google (UnifiedPush) · Depends on: B2 · Mirrors: kpui#217 (server side)
+- [x] B10 Push without Google (UnifiedPush) · Depends on: B2 · Mirrors: kpui#217 (server side)
 - [ ] B11 Passkeys, adding a device by QR code, API tokens · Depends on: B1
 - [ ] B12 End-to-end encryption · Depends on: B7, B6
 - [ ] B15 Chat on Matrix: a homeserver of our own without federation · Depends on: B0, B1 (sign-in through B1's accounts) · Mirrors: kpui#220 (C11)

@@ -105,6 +105,40 @@ point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server).
   `client_max_body_size 64m;`);
 - write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says.
 
+## Push to phones in the background
+
+An app in the foreground listens on its events stream; in the background an Android phone
+gets a short message through UnifiedPush (no Google services needed). The message says only
+that something changed, never what, and the app then syncs. The server posts it to the
+endpoint the phone's distributor app handed out, so it needs nothing for phones that use a
+public UnifiedPush server, such as ntfy.sh with the ntfy app from F-Droid.
+
+To keep these messages on your own server as well, run ntfy beside it:
+
+1. Add a second name for the host, for example `ntfy.kpui.example.org`, with the same A and
+   AAAA records, and put it into `deploy/.env` as `KPUI_NTFY_DOMAIN`.
+2. Add `deploy/compose.ntfy.yaml` to every command after `compose.caddy.yaml`. Caddy then
+   serves ntfy under that name with TLS, and the server may post to it even where the name
+   resolves to an address in your own network.
+3. Give each person an account there, which their phone's ntfy app signs in with:
+
+   ```sh
+   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml -f deploy/compose.ntfy.yaml \
+     exec ntfy ntfy user add alice
+   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml -f deploy/compose.ntfy.yaml \
+     exec ntfy ntfy access alice 'up*' read-write
+   ```
+
+4. In the ntfy app, set your ntfy address as the default server and sign in; the kpui apps
+   pick it as their distributor.
+
+Anyone may post to a UnifiedPush topic (that is how the server delivers), but only signed-in
+users can listen, and a topic's name is random and known only to the phone and the server.
+`KPUI_PUSH_CONTACT` (a `mailto:` or `https:` address) tells public push servers who sends;
+`KPUI_PUSH_MIN_INTERVAL` (30 seconds by default) is the least time between two messages to
+one phone. The server signs its messages with a key it makes at its first start and keeps in
+the database, so a restored backup keeps the phones' registrations working.
+
 ## Settings
 
 The defaults are in `server/src/main/resources/kpui-defaults.conf`; `KPUI_*` variables

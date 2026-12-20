@@ -16,5 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "kpui-backend"
 
-// Later roadmap items add their modules here (sync with B2, notes with B3, ...).
-include(":core", ":db", ":testing", ":auth", ":server")
+// Later roadmap items add their modules here (files with B8, ...).
+include(":core", ":db", ":testing", ":auth", ":sync", ":blobs", ":notes", ":privacy", ":server")

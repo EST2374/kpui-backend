@@ -5,8 +5,9 @@ devices, offline-first sync, notes and tasks, files, photos, contacts and calend
 without Google. Built to run in a family's home or on a small server in the EU, with no
 third parties and the GDPR in mind.
 
-**Status: early.** The server runs (roadmap B0): health checks, SQLite or PostgreSQL, the
-image and CI. Accounts and sync come next (B1, B2).
+**Status: early.** Accounts and devices, the sync engine with notes and tasks, export and
+erasure of an account, retention, backups, and files with resumable uploads on disk or in S3
+work (roadmap B0 to B3, B5 and B6). The apps' first slice (B4) is next, in kpui.
 
 ```bash
 docker compose -f deploy/compose.yaml up --build
@@ -16,7 +17,10 @@ curl localhost:8080/readyz
 - [docs/architecture.md](docs/architecture.md): the stack, the modules, authentication and the
   sync engine.
 - [docs/ROADMAP.md](docs/ROADMAP.md): the items, in vertical slices with the kpui apps.
-- [docs/PRIVACY.md](docs/PRIVACY.md): the privacy rules the code follows.
+- [docs/PRIVACY.md](docs/PRIVACY.md): the privacy rules the code follows, and what is stored
+  for how long.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): running it under a domain with TLS, backups and
+  updates.
 - [api/openapi.yaml](api/openapi.yaml): the contract the apps' client is generated from.
 - [AGENTS.md](AGENTS.md): how to work on it (people and coding agents alike).
 

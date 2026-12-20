@@ -5,6 +5,54 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B6: blobs (module `blobs`): the bytes of files and photos, named by their SHA-256 within a
+  space, in a `BlobStore` on the file system or in S3 (its own Signature Version 4 client on
+  the JDK's HTTP client, tested against SeaweedFS); resumable uploads in the style of tus 1.0
+  with the hash checked at the end; downloads with one range, `ETag` and 304; `blob_refs` on
+  entities, counted in `entity_blobs`, with `sync.blob_missing` for blobs not uploaded yet;
+  deletion of blobs nothing refers to after 7 days and of uploads idle for 24 hours by the
+  retention job; a quota per account (off by default); blobs in the export and deleted on
+  erasure; `/readyz` asks the blob store too; `deploy/backup.sh` and `restore.sh` copy the
+  file store; `deploy/compose.s3.yaml` with SeaweedFS, run by the smoke test. Settings under
+  `kpui.blobs` and `KPUI_BLOBS_*`, `KPUI_S3_*`. The image's runtime gains `java.net.http`.
+  No new dependencies (Testcontainers' core module for the S3 tests was there already
+  through its PostgreSQL module).
+- Contract 0.2.0: the `blobs` tag (`createUpload`, `getUpload`, `appendUpload`,
+  `cancelUpload`, `downloadBlob`, `getStorage`), `blob_refs` on `Mutation` and `Entity`, and
+  the problem codes `sync.blob_missing` and `blobs.*`.
+
+- B5: export of an account as a ZIP of JSON (`POST /api/v1/account/export`, one a minute per
+  device) and its erasure with the password (`DELETE /api/v1/account`: the account, its
+  sessions, memberships, mutation results and the spaces only it was in, at once; guessing the
+  password is limited like sign-in) in the new module `privacy`; a retention job at start and
+  daily for tombstones (180 days), mutation results (30 days) and ended sessions and invites
+  (30 days), set by `kpui.retention` or `KPUI_RETENTION_*`; `admin backup <file>` (SQLite's
+  `VACUUM INTO`) and `admin renew-epoch`; `deploy/backup.sh` and `deploy/restore.sh` for both
+  databases, run by the smoke test; `deploy/compose.caddy.yaml` with a `Caddyfile` for TLS
+  under a domain; a test that the server resolves no host name and opens no connection
+  outside; `docs/DEPLOYMENT.md`, and `docs/PRIVACY.md` with what is stored for how long.
+  No new dependencies.
+- Contract 0.1.5: `deleteAccount` documents 400 and 429 and the wrong-password problem;
+  `exportAccount` describes the ZIP's files.
+
+- B3: the collections `notes`, `note_folders`, `tasks` and `task_lists` (module `notes`), their
+  payloads checked as the contract's schemas say (tests compare both on samples), 1 MiB per
+  note or task and 16 KiB per folder or list; `checkPayload { }` for the checks of later
+  collections.
+- Contract 0.1.4: the merge rules of the four collections written out for the client (the
+  format of `FieldClock` values, the conflict copy of a note, checklist items by id, deletion
+  over an edit) and their size limits.
+
+- B2: the sync engine (module `sync`): spaces, entities, push with optimistic concurrency and
+  idempotent retries (results remembered per device), pull by an opaque token in sequence
+  order with paging across spaces, tombstones, their purge and the resets it causes, resets
+  after a restore, the `events` stream of content-free change notifications (Server-Sent
+  Events, ending when the device is signed out), and a collection registry for the feature
+  modules. Tested with a convergence test of three devices in random orders. The retention
+  jobs that call the purge come with B5.
+- Contract 0.1.3: the descriptions of `pullChanges` and `pushChanges` say when a pull resets,
+  that malformed pushes fail as a whole, and how large a push may be.
+
 - B1: accounts, device sessions and invites (module `auth`): sign-in, registration with an
   invite or the setup token printed at the first start, refresh with rotation (reusing a
   refresh token revokes its session), sign-out, the account, the device list with renaming and

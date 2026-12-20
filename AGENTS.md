@@ -8,10 +8,12 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 and B1 have landed: the build, the server with `/healthz` and `/readyz`, the
-test fixtures, the image, and accounts, device sessions and invites. The other operations come
-with B2 onwards (`docs/ROADMAP.md`); the ones not served yet are listed in
-`api/not-implemented.txt`.
+**Status:** B0 to B3, B5 and B6 have landed: the build, the server with `/healthz` and
+`/readyz`, the test fixtures, the image, accounts, device sessions and invites, the sync engine,
+the notes and tasks collections, export and erasure of an account, the retention job, backups,
+and blobs with resumable uploads on the file system or S3. Next are B4 (the first slice, in
+kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
+contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
 ## Commands
 
@@ -25,9 +27,14 @@ with B2 onwards (`docs/ROADMAP.md`); the ones not served yet are listed in
 | Make an account or an invite on the configured database | `kpui-backend admin create-user <username> <display name> [--admin]` (password on stdin) / `kpui-backend admin invite [--admin]`; from the repository `./gradlew :server:run --args="--dev admin invite"` |
 | Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
 | The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
-| Build the image, start it on both databases and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
+| Build the image, start it on both databases and with S3, and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
 | Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
-| Back up / restore an installation *(B5)* | `deploy/backup.sh <dir>` / `deploy/restore.sh <dir>` |
+| Back up / restore an installation (compose files after the directory, relative to `deploy/`) | `deploy/backup.sh <dir> [files...]` / `deploy/restore.sh <dir> [files...]` |
+| Copy the SQLite database while the server runs / make every device resync after a restore | `kpui-backend admin backup <file>` / `kpui-backend admin renew-epoch` |
+| Run the image behind Caddy with TLS for a domain (`docs/DEPLOYMENT.md`) | `docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build` |
+| The smoke test with an image already built as `kpui-backend:dev` | `KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh` |
+| Run the image with blobs in S3 (SeaweedFS beside it) | `docker compose -f deploy/compose.yaml -f deploy/compose.s3.yaml up --build` |
+| The blob store tests, S3 included (SeaweedFS by Testcontainers, skipped without Docker) | `./gradlew :blobs:test` |
 | Create the GitHub labels, milestones and issues of the backlog (maintainer only) | `scripts/create-github-issues.sh` |
 
 There is no system Gradle; always use `./gradlew`. The build needs JDK 21 (Gradle finds it as a
@@ -47,13 +54,13 @@ auth/              accounts, passwords, device sessions, tokens, rate limits    
 sync/              the generic sync engine: entities, push, pull, tombstones, change events  (B2)
 notes/             the notes and tasks collections: schemas, validation, limits              (B3)
 privacy/           export, erasure, retention jobs                                           (B5)
-blobs/             BlobStore (file system, S3), content hashes, resumable uploads            (B6)
+blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)
 files/ photos/ pim/ push/                                                                    (phase 2, 3)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
-deploy/            Dockerfile, compose files, the smoke test; later backups and the deployment guide
+deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3), the smoke test, backup and restore
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
-docs/              architecture.md, ROADMAP.md, PRIVACY.md
+docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh
 ```
 
@@ -73,7 +80,9 @@ continue without a named item, take the first open one whose dependencies have l
 - **One sync engine.** Every type of user data that apps keep offline is a collection of the
   sync engine (`sync/`), not a set of CRUD routes of its own. A module defines its collections
   (name, payload schema, size limits) and the server-side work it does on them; it never
-  writes the `entities` table directly.
+  writes the `entities` table directly. Payload schemas are checked in Kotlin with
+  `checkPayload { }` (`sync/PayloadChecks.kt`), and the module's tests compare those checks with
+  the contract's schema on samples (`Contract.problemsWithSchema`, as `NotesCollectionsTest`).
 - **The server need not read content.** Payloads may be ciphertext (`payload_format: e2ee-v1`).
   Features that read content (search, thumbnails, EXIF) are optional and work only on
   plaintext payloads; nothing in sync, sharing, export or erasure depends on them.

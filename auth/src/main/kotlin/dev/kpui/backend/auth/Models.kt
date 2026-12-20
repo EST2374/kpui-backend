@@ -92,3 +92,31 @@ public data class SessionView(
 ) {
     override fun toString(): String = "SessionView(account=${account.id}, device=${device.id})"
 }
+
+/** What the auth module exports of an account (`account.json` in the export). */
+@Serializable
+public data class AccountExport(
+    val account: AccountView,
+    val devices: List<ExportedDevice>,
+    val invitesCreated: List<ExportedInvite>,
+)
+
+/** A device session in the export, revoked ones included. */
+@Serializable
+public data class ExportedDevice(
+    val id: String,
+    val name: String,
+    val platform: String,
+    val createdAt: String,
+    val lastSeenOn: String,
+    val revokedAt: String? = null,
+)
+
+/** An invite the account made, without its token. */
+@Serializable
+public data class ExportedInvite(
+    val role: String,
+    val createdAt: String,
+    val expiresAt: String,
+    val usedAt: String? = null,
+)

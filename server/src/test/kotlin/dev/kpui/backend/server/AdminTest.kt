@@ -1,6 +1,8 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.Roles
+import dev.kpui.backend.db.Dialect
+import dev.kpui.backend.db.ServerState
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
@@ -13,7 +15,7 @@ class AdminTest {
     private suspend fun ServerTest.admin(vararg args: String, input: String = ""): Pair<Int, String> {
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
-        val code = AdminCommand.run(services.auth, args.toList(), input.reader().buffered(), PrintStream(out), PrintStream(err))
+        val code = AdminCommand.run(services, args.toList(), input.reader().buffered(), PrintStream(out), PrintStream(err))
         return code to (out.toString() + err.toString())
     }
 
@@ -33,6 +35,22 @@ class AdminTest {
         assertEquals(43, token.trim().length, "256 bits as base64url")
         assertEquals(2, admin("invite", "--owner").first)
         assertEquals(2, admin("frobnicate").first)
+    }
+
+    @Test
+    fun aBackupCopiesTheDatabaseAndARestoreRenewsTheEpoch() = serverTest {
+        val epoch = ServerState.epoch(db)
+        val target = Files.createTempDirectory("backup").resolve("kpui.db").toFile()
+        val (code, output) = admin("backup", target.path)
+        if (db.dialect == Dialect.SQLITE) {
+            assertEquals(0, code, output)
+            assertTrue(target.length() > 0)
+            assertEquals(1, admin("backup", target.path).first, "never over an existing file")
+        } else {
+            assertEquals(1, code, "PostgreSQL is backed up with pg_dump")
+        }
+        assertEquals(0, admin("renew-epoch").first)
+        assertTrue(ServerState.epoch(db) != epoch)
     }
 
     @Test

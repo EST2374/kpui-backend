@@ -2,13 +2,3 @@
 # ContractCoverageTest (in :server) fails when an operation is missing from both the server and
 # this list, and when one listed here is served: an item that implements an operation removes
 # its line in the same pull request. The list is empty when the contract is fully implemented.
-
-# B2: the sync engine
-listSpaces
-pullChanges
-pushChanges
-streamEvents
-
-# B5: export and erasure
-deleteAccount
-exportAccount

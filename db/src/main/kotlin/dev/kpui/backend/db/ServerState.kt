@@ -15,6 +15,9 @@ public object ServerState {
         get(connection, EPOCH) ?: UUID.randomUUID().toString().also { set(connection, EPOCH, it, insert = true) }
     }
 
+    /** The epoch without making one: null before the first [epoch]. Reads only. */
+    public suspend fun currentEpoch(db: Database): String? = db.read { get(it, EPOCH) }
+
     /** Replaces the epoch, after a restore. Returns the new one. */
     public suspend fun renewEpoch(db: Database): String = db.write { connection ->
         val epoch = UUID.randomUUID().toString()

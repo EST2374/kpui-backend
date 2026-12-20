@@ -1,7 +1,10 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.Passwords
+import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.testing.TestClock
 import dev.kpui.backend.testing.TestDatabases
 import dev.kpui.backend.testing.validatingAgainstContract
@@ -10,6 +13,8 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** What a test of the server gets: the database, a client checked against the contract, and a plain one. */
 class ServerTest(
@@ -28,10 +33,16 @@ class ServerTest(
  * Runs [block] against the whole server on a fresh test database (SQLite or PostgreSQL by -Pdb),
  * with a clock that stands still and cheap password hashing.
  */
-fun serverTest(trustForwardedHeaders: Boolean = false, block: suspend ServerTest.() -> Unit) {
+fun serverTest(
+    trustForwardedHeaders: Boolean = false,
+    collections: Collections = Collections(NotesCollections.all),
+    eventsHeartbeat: Duration = 25.seconds,
+    blobsConfig: BlobsConfig = BlobsConfig(),
+    block: suspend ServerTest.() -> Unit,
+) {
     TestDatabases.open().use { db ->
         val clock = TestClock()
-        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders)
+        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig)
         testApplication {
             application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()

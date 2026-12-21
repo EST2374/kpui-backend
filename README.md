@@ -24,4 +24,13 @@ curl localhost:8080/readyz
 - [api/openapi.yaml](api/openapi.yaml): the contract the apps' client is generated from.
 - [AGENTS.md](AGENTS.md): how to work on it (people and coding agents alike).
 
+## How AI is used
+
+AI coding agents help to build kpui-backend, mainly with the implementation, the tests and the
+documentation. The overview stays with the developer: what is built, how it is designed, what
+comes first and what is merged are decided by a person, not by an AI. Single commits do not name
+the tools; this section does it for the whole project.
+
+## Licence
+
 Licensed under the Apache License 2.0.

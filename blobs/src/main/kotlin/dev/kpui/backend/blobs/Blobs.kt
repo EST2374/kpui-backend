@@ -226,6 +226,67 @@ public class Blobs(
         expiresAt = Instant.ofEpochMilli(row.getLong("expires_at")).toString(),
     )
 
+    // ---- blobs the server makes ----
+
+    /** Throws unless [principal] may write blobs into [spaceId] (owner or editor). */
+    public suspend fun requireWriter(principal: Principal, spaceId: String): Unit = db.read { connection ->
+        requireRole(connection, principal, spaceId, WRITERS)
+    }
+
+    /**
+     * Stores [bytes] that the server made for [principal] (a thumbnail) as a blob of [spaceId],
+     * and returns its SHA-256. Like an upload it counts against the owner's quota and stays
+     * unreferenced, so it is collected after the grace period unless an entity names it.
+     */
+    public suspend fun storeBytes(principal: Principal, spaceId: String, bytes: ByteArray): String {
+        val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        val size = bytes.size.toLong()
+        return blobLock(spaceId, hash).withLock {
+            val stored = db.read { connection ->
+                requireRole(connection, principal, spaceId, WRITERS)
+                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
+                if (!exists) {
+                    config.quotaPerAccount?.let { quota ->
+                        val taken = ownerOf(connection, spaceId)?.let { usage(connection, it) }?.let { it.first + it.second } ?: 0
+                        if (taken + size > quota) {
+                            throw ProblemException(
+                                Problem(title = "Quota exceeded", status = 507, code = BlobCodes.QUOTA_EXCEEDED, detail = "The space's owner has ${quota - taken} of $quota bytes left."),
+                            )
+                        }
+                    }
+                }
+                exists
+            }
+            if (stored) {
+                // Made again for a client that will name it: give it the whole grace period anew.
+                val now = clock.millis()
+                db.write { it.update("UPDATE blobs SET unreferenced_since = ? WHERE space_id = ? AND hash = ? AND unreferenced_since IS NOT NULL", now, spaceId, hash) }
+                return@withLock hash
+            }
+            val file = withContext(Dispatchers.IO) {
+                val dir = uploadsDir.resolve(spaceId)
+                Files.createDirectories(dir)
+                Files.createTempFile(dir, "made-", ".blob").also { Files.write(it, bytes) }
+            }
+            try {
+                store.put(spaceId, hash, file)
+            } finally {
+                withContext(Dispatchers.IO) { file.deleteIfExists() }
+            }
+            db.write { connection ->
+                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
+                if (!exists) {
+                    val now = clock.millis()
+                    connection.update(
+                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                        spaceId, hash, size, now, now,
+                    )
+                }
+            }
+            hash
+        }
+    }
+
     // ---- downloads ----
 
     /** The size of blob [hash] of [spaceId], if the account may read it. */

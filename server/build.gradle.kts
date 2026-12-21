@@ -7,6 +7,8 @@ plugins {
 application {
     mainClass = "dev.kpui.backend.server.MainKt"
     applicationName = "kpui-backend"
+    // Thumbnails (B9) draw with Java 2D, which must never look for a display on a server.
+    applicationDefaultJvmArgs = listOf("-Djava.awt.headless=true")
 }
 
 dependencies {
@@ -17,6 +19,7 @@ dependencies {
     implementation(project(":blobs"))
     implementation(project(":notes"))
     implementation(project(":files"))
+    implementation(project(":photos"))
     implementation(project(":privacy"))
     implementation(project(":push"))
     implementation(libs.ktor.server.core)
@@ -30,9 +33,14 @@ dependencies {
     runtimeOnly(libs.logback)
 
     testImplementation(project(":testing"))
+    testImplementation(testFixtures(project(":photos")))
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     testImplementation(libs.logback)
+}
+
+tasks.test {
+    systemProperty("java.awt.headless", "true")
 }
 
 // `./gradlew :server:run --args="--dev"` keeps its data in ./data at the repository's root.

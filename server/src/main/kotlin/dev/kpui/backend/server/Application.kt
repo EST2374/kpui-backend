@@ -18,6 +18,10 @@ import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.photos.PhotoAnalyzer
+import dev.kpui.backend.photos.PhotosCollections
+import dev.kpui.backend.photos.PhotosConfig
+import dev.kpui.backend.photos.install
 import dev.kpui.backend.privacy.Privacy
 import dev.kpui.backend.privacy.Retention
 import dev.kpui.backend.privacy.RetentionConfig
@@ -56,7 +60,7 @@ public class Services(
     /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
     public val trustForwardedHeaders: Boolean = false,
     /** The collections of the feature modules. */
-    public val collections: Collections = Collections(NotesCollections.all + FilesCollections.all),
+    public val collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all),
     /** How often the events stream sends a keep-alive comment. */
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
     /** How long the server keeps what it no longer needs. */
@@ -71,12 +75,17 @@ public class Services(
     pushConfig: PushConfig = PushConfig(),
     /** The relying party of passkeys, or null to leave them off. */
     passkeys: PasskeysConfig? = null,
+    /** What the server decodes as a picture, and how many at once. */
+    photosConfig: PhotosConfig = PhotosConfig(),
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
 
     /** Blobs and their uploads. */
     public val blobs: Blobs = Blobs(db, blobStore, uploadsDir, clock, blobsConfig)
+
+    /** Thumbnails and EXIF of plaintext pictures (B9). */
+    public val photos: PhotoAnalyzer = PhotoAnalyzer(blobs, photosConfig)
 
     /** The sync engine over [collections], with references to [blobs]. */
     public val sync: SyncEngine = SyncEngine(db, collections, clock, blobs)
@@ -146,6 +155,7 @@ public fun Application.kpuiModule(services: Services) {
         services.sync.install(this, services.auth, services.eventsHeartbeat)
         services.spaces.install(this, services.auth)
         services.blobs.install(this, services.auth)
+        services.photos.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)
         services.push.install(this, services.auth, services.clock)
     }

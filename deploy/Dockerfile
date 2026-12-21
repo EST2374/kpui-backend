@@ -8,9 +8,10 @@ WORKDIR /src
 COPY . .
 RUN ./gradlew --no-daemon --quiet :server:installDist
 # The modules the server and its libraries use. A missing one shows as NoClassDefFoundError at
-# start; CI starts the image on both databases to catch that.
+# start; CI starts the image on both databases to catch that. java.desktop is ImageIO, which
+# reads pictures and writes their thumbnails (B9); the server runs it headless.
 RUN jlink \
-      --add-modules java.base,java.sql,java.naming,java.management,java.logging,java.xml,java.net.http,jdk.unsupported,jdk.crypto.ec,jdk.zipfs \
+      --add-modules java.base,java.sql,java.naming,java.management,java.logging,java.xml,java.net.http,java.desktop,jdk.unsupported,jdk.crypto.ec,jdk.zipfs \
       --strip-debug --no-man-pages --no-header-files --compress=zip-6 \
       --output /runtime
 

@@ -85,7 +85,7 @@ account is deleted.
 | Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
 | Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |
 | Space invitations (`space_invitations`) | SHA-256 hash of the token, space, role, who made it, creation and expiry times | until used or withdrawn, or 30 days after expiry |
-| Entities (`entities`) | the items of the apps (notes, tasks, folders, lists, files and their versions), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
+| Entities (`entities`) | the items of the apps (notes, tasks, folders, lists, files and their versions, photos with when, with which camera and where they were taken, albums), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |
@@ -94,6 +94,12 @@ account is deleted.
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
 | Passkey challenges (memory only) | a random challenge per ceremony, with the account when adding a passkey | five minutes, or until used; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
+
+Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads
+from a browser or a desktop): the server reads the EXIF block and makes two thumbnails, stores
+the thumbnails as blobs of the same space and answers the rest; it keeps nothing else of it.
+Thumbnails carry no EXIF, so no place. The phone reads its pictures itself. A photo copied into
+a shared album leaves its place out unless the user keeps it.
 
 The database's `server_state` holds the installation's epoch and the key the server signs push
 messages with (VAPID), and no personal data. The setup

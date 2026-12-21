@@ -5,6 +5,24 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B9: Photos (module `photos`): the `photos`, `albums` and `album_photos` collections of the
+  sync engine. A photo's bytes and its two thumbnails are blobs listed in `blob_refs`; the
+  payload keeps when (local time, with the offset when known), with which camera and where a
+  picture was taken, its size and orientation, a caption, favourite and trash. Albums hold
+  photos through `album_photos` entities, so that adding photos on two devices never
+  conflicts; a shared album is an album in a shared space. The phone backs up its camera
+  folder, deduplicates by hash, makes thumbnails and reads EXIF itself; for plaintext uploads
+  from elsewhere `POST /api/v1/spaces/{space_id}/blobs/{sha256}/analysis` reads JPEG, PNG,
+  GIF, BMP and TIFF with the JDK's ImageIO, stores upright JPEG thumbnails (400 and 1600
+  pixels) without metadata and answers EXIF (camera, orientation, time, place) read by a
+  small reader of our own. At most two pictures are decoded at once, up to 256 MiB and 250
+  megapixels each. The image's jlink runtime gains `java.desktop`; the server runs headless.
+  `Blobs.storeBytes` and `PayloadChecks.number`. No migration, no new dependencies.
+- Contract 0.9.0: the `photos` tag with `analyzePhoto` and `PhotoAnalysis`; the collections
+  `photos`, `albums`, `album_photos` with `PhotoPayload`, `AlbumPayload`,
+  `AlbumPhotoPayload`, `PhotoTakenAt`, `PhotoCamera`, `PhotoLocation`, `ThumbnailRef` and
+  `PhotoThumbnails`; problem codes `photos.unsupported` and `photos.too_large`.
+
 - B8: Files (module `files`): the `files` and `folders` collections of the sync engine. A
   file's content and up to 50 versions are blobs of its space, listed in the entity's
   `blob_refs`, so a version keeps its bytes while it is listed. Names may not be empty, `.`,

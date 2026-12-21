@@ -5,6 +5,22 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B11, third part: passkeys (WebAuthn Level 3) as a second way to sign in. A device adds one
+  with the password again (`POST /api/v1/account/passkeys/options`, then
+  `POST /api/v1/account/passkeys` with the authenticator's answer); a device signs in with it
+  alone, without a username or TOTP code (`POST /api/v1/auth/passkey/options`, then
+  `POST /api/v1/auth/passkey`). Passkeys are discoverable and verify the user; EdDSA, ES256 and
+  RS256 keys are accepted, attestation is not asked for. Passkeys are listed, renamed and
+  removed under `/api/v1/account/passkeys`, at most 20 per account, and exported without their
+  keys. They are off until `KPUI_PASSKEYS_RP_ID` names the server's domain (Caddy's Compose
+  file sets it to `KPUI_DOMAIN`, `--dev` to `localhost`); `KPUI_PASSKEYS_ANDROID_APPS` lets
+  Android apps use them through `/.well-known/assetlinks.json`. Migration `V9__passkeys`. No
+  new dependencies: a small CBOR reader and the JDK's signatures do the checking.
+- Contract 0.7.0: the `passkeys` tag with `getAssetLinks`, `startPasskeySignIn`,
+  `signInWithPasskey`, `listPasskeys`, `startPasskeyRegistration`, `createPasskey`,
+  `renamePasskey` and `deletePasskey`, and the problem codes `auth.passkey_invalid`,
+  `auth.passkey_exists`, `auth.too_many_passkeys` and `auth.passkeys_unavailable`.
+
 - B11, second part: TOTP as a second factor. `POST /api/v1/account/totp` (with the password)
   makes a secret and an `otpauth://` URI; `POST /api/v1/account/totp/confirm` turns TOTP on
   with the first code and answers ten recovery codes; `POST .../recovery-codes` renews them

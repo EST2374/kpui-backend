@@ -1,5 +1,6 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.db.Database
@@ -40,11 +41,12 @@ fun serverTest(
     eventsHeartbeat: Duration = 25.seconds,
     blobsConfig: BlobsConfig = BlobsConfig(),
     pushConfig: PushConfig = PushConfig(),
+    passkeys: PasskeysConfig? = null,
     block: suspend ServerTest.() -> Unit,
 ) {
     TestDatabases.open().use { db ->
         val clock = TestClock()
-        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig)
+        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys)
         testApplication {
             application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()

@@ -69,7 +69,7 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
 
 ## What is stored, and for how long
 
-What exists today (B1 to B3, B5 to B7, B10, and B11's API tokens, device links and TOTP). Every row is in the export, and every row of an erased
+What exists today (B1 to B3, B5 to B7, B10 and B11). Every row is in the export, and every row of an erased
 account is deleted.
 
 | Data | What it holds | Kept |
@@ -80,6 +80,7 @@ account is deleted.
 | Device links (`device_links`) | SHA-256 hash of the code, the account and the device that showed it, creation and expiry times | until used, replaced or expired (two minutes) |
 | TOTP (`totp`) | the secret of the authenticator app (needed to check codes, never exported), when it was set up and turned on, the time step of the last code used | until turned off or the account is erased |
 | Recovery codes (`recovery_codes`) | SHA-256 hashes of the codes not used yet, creation time | until used, renewed, TOTP is turned off or the account is erased |
+| Passkeys (`passkeys`) | the name the user gave, the credential's id and public key (never exported: a key, not a fact about the person), its algorithm and signature counter, whether it is synced, creation time, the day last used; no attestation and no authenticator model | until removed or the account is erased |
 | Used refresh tokens (`used_refresh_tokens`) | SHA-256 hashes, to detect a stolen token used twice | as long as a refresh token is valid (90 days) |
 | Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
 | Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |
@@ -91,6 +92,7 @@ account is deleted.
 | Push endpoints (`push_subscriptions`) | per device session: the address its UnifiedPush distributor gave it, the device's public key and secret for encrypting messages, when it was set, since when it fails | until the device signs out, sets another or none, or 30 days after it began to fail |
 | Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
+| Passkey challenges (memory only) | a random challenge per ceremony, with the account when adding a passkey | five minutes, or until used; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
 The database's `server_state` holds the installation's epoch and the key the server signs push

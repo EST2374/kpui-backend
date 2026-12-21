@@ -48,6 +48,7 @@ public fun main(args: Array<String>) {
         uploadsDir = config.dataDir.resolve("uploads"),
         blobsConfig = config.blobs,
         pushConfig = config.push,
+        passkeys = config.passkeys,
     )
 
     commandLine.admin?.let { command ->
@@ -83,6 +84,7 @@ public fun main(args: Array<String>) {
         .addKeyValue("port", config.port)
         .addKeyValue("database", config.db.dialect.name.lowercase())
         .addKeyValue("blobs", if (config.s3 != null) "s3" else "file")
+        .addKeyValue("passkeys", config.passkeys?.rpId ?: "off")
         .log("kpui-backend starting")
     server.start(wait = true)
 }

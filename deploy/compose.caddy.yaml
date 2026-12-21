@@ -24,6 +24,8 @@ services:
     environment:
       # Only Caddy reaches the server; it sets X-Forwarded-For to the client's address.
       KPUI_HTTP_TRUST_FORWARDED_HEADERS: "true"
+      # Passkeys belong to the domain the apps reach the server at.
+      KPUI_PASSKEYS_RP_ID: ${KPUI_DOMAIN:?set KPUI_DOMAIN in deploy/.env}
 
 volumes:
   caddy_data: {}

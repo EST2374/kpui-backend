@@ -8,11 +8,12 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 to B3, B5 to B7 and B10 have landed: the build, the server with `/healthz` and
+**Status:** B0 to B3, B5 to B7, B10 and B11 have landed: the build, the server with `/healthz` and
 `/readyz`, the test fixtures, the image, accounts, device sessions and invites, the sync engine,
 the notes and tasks collections, export and erasure of an account, the retention job, backups,
 blobs with resumable uploads on the file system or S3, shared spaces with members, roles
-and invitations, and push through UnifiedPush. Next are B4 (the first slice, in
+and invitations, push through UnifiedPush, and API tokens, adding a device by QR code, TOTP
+and passkeys. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 

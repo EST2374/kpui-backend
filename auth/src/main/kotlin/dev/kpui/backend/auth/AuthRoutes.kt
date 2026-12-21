@@ -133,11 +133,13 @@ public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String {
 }
 
 /**
- * The routes of the contract's `auth`, `account`, `devices` and `tokens` tags. [trustForwarded] says
+ * The routes of the contract's `auth`, `account`, `devices` and `tokens` tags, passkeys and
+ * `/.well-known/assetlinks.json` included. [trustForwarded] says
  * whether a reverse proxy in front sets `X-Forwarded-For` (see [clientAddress]).
  */
 public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
     val auth = this
+    routing.assetLinks(passkeys)
     routing.route("/api/v1") {
         post("/auth/login") {
             val request = call.receive<LoginRequest>()
@@ -209,6 +211,25 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 auth.link(request.code, request.device)
             } catch (e: ProblemException) {
                 limits.linkPerAddress.failed(address)
+                throw e
+            }
+            call.respond(session)
+        }
+
+        post("/auth/passkey/options") {
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            limits.passkeyOptionsPerAddress.take(address)?.let { throw rateLimited(it) }
+            call.respond(passkeys.signInOptions())
+        }
+        post("/auth/passkey") {
+            val request = call.receive<PasskeySignIn>()
+            validate { device(request.device) }
+            val address = "addr:" + call.clientAddress(trustForwarded)
+            limits.loginPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
+            val session = try {
+                passkeys.signIn(request)
+            } catch (e: ProblemException) {
+                if (e.problem.code == AuthCodes.PASSKEY_INVALID) limits.loginPerAddress.failed(address)
                 throw e
             }
             call.respond(session)
@@ -292,6 +313,28 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 val request = call.receive<ConfirmPassword>()
                 call.respond(auth.withPasswordLimit(call.principal, request) { auth.renewRecoveryCodes(call.principal, it) })
             }
+            get("/account/passkeys") {
+                call.respond(passkeys.list(call.principal))
+            }
+            post("/account/passkeys/options") {
+                val request = call.receive<ConfirmPassword>()
+                call.respond(auth.withPasswordLimit(call.principal, request) { passkeys.registrationOptions(call.principal, it) })
+            }
+            post("/account/passkeys") {
+                val request = call.receive<PasskeyCreate>()
+                validate { length("name", request.name, 1, 64) }
+                call.respond(HttpStatusCode.Created, passkeys.register(call.principal, request))
+            }
+            patch("/account/passkeys/{passkey_id}") {
+                val id = call.pathId("passkey_id", "No such passkey.")
+                val update = call.receive<PasskeyUpdate>()
+                validate { length("name", update.name, 1, 64) }
+                call.respond(passkeys.rename(call.principal, id, update.name))
+            }
+            delete("/account/passkeys/{passkey_id}") {
+                passkeys.delete(call.principal, call.pathId("passkey_id", "No such passkey."))
+                call.respond(HttpStatusCode.NoContent)
+            }
             delete("/tokens/{token_id}") {
                 auth.revokeApiToken(call.principal, call.pathId("token_id", "No such API token."))
                 call.respond(HttpStatusCode.NoContent)
@@ -301,10 +344,22 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
 }
 
 /**
+ * `/.well-known/assetlinks.json`, which tells Android that the apps of [PasskeysConfig] may use
+ * this domain's passkeys; a 404 when none are configured.
+ */
+private fun Route.assetLinks(passkeys: Passkeys) {
+    get("/.well-known/assetlinks.json") {
+        val links = passkeys.assetLinks()
+            ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No Android apps are configured."))
+        call.respond(links)
+    }
+}
+
+/**
  * Runs [block] with the password of [request], counting a wrong one as a failed sign-in of the
  * account (as erasure does), so that these routes cannot be used to guess it.
  */
-private suspend fun <T> Auth.withPasswordLimit(principal: Principal, request: ConfirmPassword, block: suspend (String) -> T): T {
+internal suspend fun <T> Auth.withPasswordLimit(principal: Principal, request: ConfirmPassword, block: suspend (String) -> T): T {
     validate { length("password", request.password, 1, 1024) }
     val key = "user:" + (username(principal) ?: principal.accountId.toString())
     limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
@@ -325,7 +380,7 @@ private fun Validation.device(device: DeviceInfo) {
 private fun ApplicationCall.deviceId(): UUID = pathId("device_id", "No such device.")
 
 /** The id in the path parameter [name], or a 404 with [detail] if it is not a UUID. */
-private fun ApplicationCall.pathId(name: String, detail: String): UUID = parameters[name]?.let {
+internal fun ApplicationCall.pathId(name: String, detail: String): UUID = parameters[name]?.let {
     try {
         UUID.fromString(it)
     } catch (_: IllegalArgumentException) {

@@ -1,6 +1,8 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.Auth
+import dev.kpui.backend.auth.AuthConfig
+import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.auth.install
 import dev.kpui.backend.blobs.BlobStore
@@ -66,9 +68,11 @@ public class Services(
     blobsConfig: BlobsConfig = BlobsConfig(),
     /** Which push endpoints the server posts to, and how often. */
     pushConfig: PushConfig = PushConfig(),
+    /** The relying party of passkeys, or null to leave them off. */
+    passkeys: PasskeysConfig? = null,
 ) {
-    /** Accounts, device sessions and invites. */
-    public val auth: Auth = Auth(db, clock, passwords)
+    /** Accounts, device sessions, invites and passkeys. */
+    public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
 
     /** Blobs and their uploads. */
     public val blobs: Blobs = Blobs(db, blobStore, uploadsDir, clock, blobsConfig)

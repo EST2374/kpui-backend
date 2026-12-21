@@ -124,8 +124,25 @@ server ──► notes, files, photos, pim, push, privacy   (feature modules: ne
   password was right, and asking is not counted as a failure; wrong codes are. The secret is
   stored as it is, since checking a code needs it, and is never shown again or exported.
   Adding a device by QR code needs no code: the device that shows it passed TOTP already.
-- **Later (B11):** passkeys (WebAuthn) as a second way to sign in. Passwords stay, because
-  phones without Google's services may have no passkey provider.
+- **Passkeys (B11)** (WebAuthn Level 3) as a second way to sign in; passwords stay, because
+  phones without Google's services may have no passkey provider. The relying party id is the
+  server's domain (`kpui.passkeys.rp-id`); without one, passkeys are off. A device adds a
+  passkey with the password again; it is discoverable and verifies the user, so signing in
+  needs no username and no TOTP code (it is something the user has, unlocked by something
+  they know or are). Each ceremony is two requests: options with a challenge (256 random bits,
+  in memory, good once, five minutes; at most 10,000 open, and the sign-in options limited per
+  client address), and the authenticator's answer in WebAuthn's own JSON, which the app passes
+  between the server and the platform untouched. The server checks the client data (type,
+  challenge, an allowed origin, not cross-origin), the authenticator data (the domain's hash,
+  user present and verified, consistent backup flags), the credential's COSE key (EdDSA,
+  ES256 on a point of P-256, RS256 of 2048 bits or more) and the signature, with a small CBOR
+  reader of its own (`auth/Cbor.kt`, `auth/WebAuthn.kt`) instead of a library. Attestation is
+  not asked for and not checked: the server keeps no list of trusted authenticators. A
+  signature counter that does not grow (unless it stays 0, as synced passkeys keep it) means a
+  copy of the authenticator, and the sign-in fails; the counter is spent with a conditional
+  update. The user handle is the account's id. Android apps use a domain's passkeys only if
+  its `/.well-known/assetlinks.json` names them, which the server serves from
+  `kpui.passkeys.android-apps`; their origins (`android:apk-key-hash:...`) are then allowed.
 
 ## Sync
 

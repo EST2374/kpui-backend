@@ -27,6 +27,8 @@ public data class AuthConfig(
     val setupTtl: Duration = Duration.ofDays(1),
     /** How long the code of a device link (the QR code) may be used. */
     val linkTtl: Duration = Duration.ofMinutes(2),
+    /** The relying party of passkeys, or null to leave them off (no domain is known). */
+    val passkeys: PasskeysConfig? = null,
 )
 
 /**
@@ -76,6 +78,18 @@ public object AuthCodes {
 
     /** The code of a device link is unknown, used or expired. */
     public const val LINK_INVALID: String = "auth.link_invalid"
+
+    /** The authenticator's answer does not hold, or names a passkey the server does not know. */
+    public const val PASSKEY_INVALID: String = "auth.passkey_invalid"
+
+    /** The passkey is added already (to this account or another). */
+    public const val PASSKEY_EXISTS: String = "auth.passkey_exists"
+
+    /** The account has [Passkeys.MAX_PASSKEYS] passkeys already. */
+    public const val TOO_MANY_PASSKEYS: String = "auth.too_many_passkeys"
+
+    /** The server has passkeys off: it has not been told its domain. */
+    public const val PASSKEYS_UNAVAILABLE: String = "auth.passkeys_unavailable"
 }
 
 /** An account as the database has it. */
@@ -100,6 +114,9 @@ public class Auth(
 ) {
     /** The rate limits of the routes that check secrets. */
     public val limits: AuthLimits = AuthLimits(clock)
+
+    /** Passkeys, as a second way to sign in. */
+    public val passkeys: Passkeys = Passkeys(db, this, config.passkeys, clock, ids)
 
     // ---- signing in ----
 
@@ -175,6 +192,13 @@ public class Auth(
             is RefreshOutcome.Failed -> throw unauthorized(outcome.code, refreshDetail(outcome.code))
         }
     }
+
+    /**
+     * Signs [device] in to [accountId] inside the caller's transaction, once another way of
+     * signing in (a passkey) has proven who it is. Null if the account is gone.
+     */
+    internal fun signIn(connection: Connection, accountId: UUID, device: DeviceInfo): SessionView? =
+        accountById(connection, accountId)?.let { createSession(connection, it, device) }
 
     /** Signs the device of [principal] out; both of its tokens stop working. */
     public suspend fun logout(principal: Principal) {
@@ -261,9 +285,10 @@ public class Auth(
 
     /**
      * Everything stored about [principal]'s account in this module, for its export (GDPR Art. 15
-     * and 20): the account, every device session (revoked ones too, while they are kept), and the
-     * invites it made. Password and token hashes are left out: they are derived from secrets and
-     * say nothing about the person.
+     * and 20): the account, every device session (revoked ones too, while they are kept), the
+     * invites it made, its API tokens, whether TOTP is on, and its passkeys. Password and token
+     * hashes, the TOTP secret and the passkeys' keys are left out: they are secrets or derived
+     * from them, and say nothing about the person.
      */
     public suspend fun exportData(principal: Principal): AccountExport = db.read { connection ->
         val account = accountById(connection, principal.accountId) ?: throw unauthorized(AuthCodes.SESSION_REVOKED, "The account no longer exists.")
@@ -293,7 +318,19 @@ public class Auth(
             val view = session.tokenView()
             ExportedApiToken(view.id, view.name, view.scopes, view.createdAt, view.expiresAt, view.lastUsedOn, session.revokedAt?.let { Instant.ofEpochMilli(it).toString() })
         }
-        AccountExport(view(connection, account), devices, invites, tokens, totpStatus(connection, account.id).takeIf { it.enabled })
+        val passkeys = connection.queryList(
+            "SELECT id, name, created_at, last_used_on, synced FROM passkeys WHERE account_id = ? ORDER BY id",
+            account.id.toString(),
+        ) { row ->
+            ExportedPasskey(
+                id = row.getString("id"),
+                name = row.getString("name"),
+                createdAt = Instant.ofEpochMilli(row.getLong("created_at")).toString(),
+                lastUsedOn = row.getString("last_used_on"),
+                synced = row.getBoolean("synced"),
+            )
+        }
+        AccountExport(view(connection, account), devices, invites, tokens, totpStatus(connection, account.id).takeIf { it.enabled }, passkeys)
     }
 
     /**
@@ -851,6 +888,12 @@ public class AuthLimits(clock: Clock) {
 
     /** Failed device links (wrong or used codes) per client address. */
     public val linkPerAddress: FailureLimiter = FailureLimiter(clock, freeFailures = 10)
+
+    /**
+     * Options for signing in with a passkey, per client address: they cost nothing to guess with,
+     * but each holds a challenge in memory until it expires.
+     */
+    public val passkeyOptionsPerAddress: RequestLimiter = RequestLimiter(clock, perMinute = 30, burst = 10)
 
     /** Failed refreshes per client address. */
     public val refreshPerAddress: FailureLimiter = FailureLimiter(clock, freeFailures = 20)

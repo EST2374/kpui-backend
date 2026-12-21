@@ -1,6 +1,7 @@
 package dev.kpui.backend.auth
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /*
  * The bodies of the auth, account and devices routes, as the contract names them. Field names
@@ -189,6 +190,18 @@ public data class AccountExport(
     val apiTokens: List<ExportedApiToken> = emptyList(),
     /** Whether TOTP is on, without the secret or the recovery codes. */
     val totp: TotpStatus? = null,
+    /** The passkeys, without their keys. */
+    val passkeys: List<ExportedPasskey> = emptyList(),
+)
+
+/** A passkey in the export, without its key. */
+@Serializable
+public data class ExportedPasskey(
+    val id: String,
+    val name: String,
+    val createdAt: String,
+    val lastUsedOn: String? = null,
+    val synced: Boolean,
 )
 
 /** An API token in the export, without its secret. */
@@ -222,3 +235,43 @@ public data class ExportedInvite(
     val expiresAt: String,
     val usedAt: String? = null,
 )
+
+/**
+ * `PasskeyCreationOptions` and `PasskeyRequestOptions`: [publicKey] is WebAuthn's
+ * `PublicKeyCredentialCreationOptionsJSON` or `PublicKeyCredentialRequestOptionsJSON`, in the
+ * specification's camelCase, which the app hands to the platform as it is.
+ */
+@Serializable
+public data class PasskeyOptions(val publicKey: JsonObject)
+
+/** `PasskeyCreate`: a name, and the authenticator's `RegistrationResponseJSON` as it came. */
+@Serializable
+public data class PasskeyCreate(val name: String, val credential: JsonObject) {
+    override fun toString(): String = "PasskeyCreate(name=$name)"
+}
+
+/** `PasskeySignIn`: the authenticator's `AuthenticationResponseJSON` as it came, and the device. */
+@Serializable
+public data class PasskeySignIn(val credential: JsonObject, val device: DeviceInfo) {
+    override fun toString(): String = "PasskeySignIn(device=$device)"
+}
+
+/** `Passkey`: a passkey as its account sees it. */
+@Serializable
+public data class PasskeyView(
+    val id: String,
+    val name: String,
+    val createdAt: String,
+    /** The day only, as for devices; null until it signs a device in. */
+    val lastUsedOn: String? = null,
+    /** Whether the passkey is synced between the user's devices (backed up), or bound to one. */
+    val synced: Boolean,
+)
+
+/** `PasskeyList`. */
+@Serializable
+public data class PasskeyList(val items: List<PasskeyView>)
+
+/** `PasskeyUpdate`. */
+@Serializable
+public data class PasskeyUpdate(val name: String)

@@ -273,14 +273,37 @@ wrote them. A personal space is never shared, left or deleted.
   the member who has been in it longest, editors before viewers; spaces where it was alone go
   with it.
 
-### End-to-end encryption (prepared, phase 2)
+### End-to-end encryption (B12)
 
-The protocol already carries everything it needs: `payload_format`, `key_id`, opaque
-payloads, no server-side merging, no feature of sync, sharing, export or erasure that reads
-content. Phase 2 (B12) adds a key per space, wrapped for each member's devices, and moves
-content work to the clients: thumbnails, EXIF and search are done on the device and stored as
-encrypted entities. The server then sees who syncs which space when, and how large things are;
-that is stated in the privacy page.
+The protocol carries everything it needs: `payload_format`, `key_id`, opaque payloads, no
+server-side merging, no feature of sync, sharing, export or erasure that reads content. B12
+adds the keys (`sync/Keys.kt`), and the server never holds a secret:
+
+- **Device keys.** Each device makes an X25519 key pair (to receive space keys) and an Ed25519
+  pair (to sign) and sets the public halves once. New keys mean a new device: envelopes were
+  made for the old ones.
+- **Space keys.** A space key is made on the owner's device and wrapped for every recipient:
+  each signed-in device of each member that set keys, and each member's recovery key. The
+  server stores the envelopes and hands each device its own. Adding a key makes it current
+  and the space encrypted; from then on a put must be `e2ee-v1` under a key the space has.
+  Old keys stay, so older entities stay readable. Encryption cannot be turned off again;
+  entities written before stay plaintext until a device writes them again.
+- **New devices and members** get the current key from any device that holds it: it wraps
+  the key for recipients that have no envelope yet. A device checks the new recipient's keys
+  before it wraps (device verification, next part); the server only offers the list.
+- **Rotation.** When a recipient that holds the current key is gone (a device signed out, a
+  member left, was removed or erased), the key state says `rotation_needed`; the owner's device
+  makes a new key for the remaining recipients, and the gone ones' envelopes are dropped.
+  Who left can still read what was written before, which is the nature of any key they held.
+- **Recovery.** The user writes down a recovery secret; its public half is a recipient like a
+  device. A new device with no other device at hand opens the recovery envelopes with the
+  secret and wraps the keys for itself.
+- Content work moves to the clients in an encrypted space: thumbnails, EXIF and search are done
+  on the device (`analyzePhoto` only reads plaintext). D2 (a server-side search index for
+  plaintext spaces) stays open; the server keeps no index today.
+
+The server then sees who syncs which space when, which devices hold which key, and how large
+things are; that is stated in the privacy page.
 
 ## Blobs, files and photos (phase 2)
 

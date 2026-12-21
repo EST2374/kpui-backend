@@ -211,7 +211,7 @@ public class SyncEngine(
             val outcome = when {
                 access == null || access !in WRITERS -> rejected(mutation, SyncCodes.NO_ACCESS, 403, "The account cannot write to this space.")
                 rejection != null -> rejection
-                else -> {
+                else -> encryptionProblem(connection, mutation) ?: run {
                     val (applied, seq) = apply(connection, principal, mutation, payloadText)
                     if (seq != null) event = ChangeEvent(mutation.spaceId, seq)
                     applied
@@ -219,7 +219,7 @@ public class SyncEngine(
             }
             // Conflicts are not remembered: a retry should see the server's version as it is then.
             // Nor are missing blobs: the same mutation applies once the upload is done.
-            if (outcome.status != MutationResult.CONFLICT && outcome.problem?.code != SyncCodes.BLOB_MISSING) {
+            if (outcome.status != MutationResult.CONFLICT && outcome.problem?.code != SyncCodes.BLOB_MISSING && outcome.problem?.code != SyncCodes.UNKNOWN_KEY) {
                 connection.update(
                     "INSERT INTO mutation_results (session_id, mutation_id, result, created_at) VALUES (?, ?, ?, ?)",
                     session, mutation.mutationId, storage.encodeToString(MutationResult.serializer(), outcome), clock.millis(),
@@ -304,6 +304,20 @@ public class SyncEngine(
         for (hash in added) connection.update("INSERT INTO entity_blobs (space_id, entity_id, hash) VALUES (?, ?, ?)", spaceId, entityId, hash)
         if (added.isNotEmpty()) blobLinks.linked(connection, spaceId, added)
         if (removed.isNotEmpty()) blobLinks.unlinked(connection, spaceId, removed, now)
+    }
+
+    /**
+     * Why [mutation] may not be stored in an end-to-end encrypted space (B12, `Keys`), or null if
+     * it may: a plaintext payload, or a key the space does not have. Deleting needs no key.
+     */
+    private fun encryptionProblem(connection: Connection, mutation: Mutation): MutationResult? {
+        if (mutation.op == OP_DELETE) return null
+        val current = connection.queryOne("SELECT key_id FROM spaces WHERE id = ?", mutation.spaceId) { it.getString(1) } ?: return null
+        if ((mutation.payloadFormat ?: PayloadFormats.JSON) != PayloadFormats.E2EE_V1) {
+            return rejected(mutation, SyncCodes.ENCRYPTION_REQUIRED, 422, "The space is encrypted; encrypt the payload under its key $current.")
+        }
+        val known = connection.queryOne("SELECT 1 FROM space_keys WHERE space_id = ? AND key_id = ?", mutation.spaceId, mutation.keyId) { true } ?: false
+        return if (known) null else rejected(mutation, SyncCodes.UNKNOWN_KEY, 422, "The space has no key ${mutation.keyId}; its current key is $current.")
     }
 
     /** Why the payload of [mutation] cannot be stored, or null if it can. */
@@ -516,7 +530,7 @@ public class SyncEngine(
         public val MUTATION_RESULT_RETENTION: Duration = Duration.ofDays(30)
 
         private const val OP_PUT = "put"
-        private const val OP_DELETE = "delete"
+        internal const val OP_DELETE = "delete"
         private val WRITERS = setOf("owner", "editor")
         private val COLLECTION = Regex("^[a-z][a-z0-9_]{0,47}$")
         private val BASE64URL = Regex("^[A-Za-z0-9_-]*={0,2}$")

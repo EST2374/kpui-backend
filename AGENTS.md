@@ -13,7 +13,9 @@ coding agent and contributor in this repository.
 the notes and tasks collections, export and erasure of an account, the retention job, backups,
 blobs with resumable uploads on the file system or S3, shared spaces with members, roles
 and invitations, files and folders over blobs, photos and albums with thumbnails and EXIF, push through UnifiedPush, and API tokens, adding a device by QR code, TOTP
-and passkeys. Next are B4 (the first slice, in
+and passkeys. B12 (end-to-end encryption) has its server part's first half: device and
+recovery keys, space keys wrapped per recipient, encrypted-only spaces, rotation when a holder
+is gone; device verification is next. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 

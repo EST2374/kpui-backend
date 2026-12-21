@@ -28,6 +28,15 @@ public object SyncCodes {
      * the same mutation applies once the upload is done.
      */
     public const val BLOB_MISSING: String = "sync.blob_missing"
+
+    /** The space is end-to-end encrypted (B12) and the payload is not. */
+    public const val ENCRYPTION_REQUIRED: String = "sync.encryption_required"
+
+    /**
+     * The payload is encrypted under a key the space does not have (yet). Not remembered, so
+     * that the same mutation applies once the key is added.
+     */
+    public const val UNKNOWN_KEY: String = "sync.unknown_key"
 }
 
 /** The payload formats (`PayloadFormat`). */

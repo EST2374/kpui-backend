@@ -30,6 +30,7 @@ import dev.kpui.backend.push.Push
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.push.install
 import dev.kpui.backend.sync.Collections
+import dev.kpui.backend.sync.Keys
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
 import dev.kpui.backend.sync.Spaces
 import dev.kpui.backend.sync.SyncEngine
@@ -93,14 +94,17 @@ public class Services(
     /** Shared spaces: members, roles, invitations. Deleting one deletes its blobs' bytes too. */
     public val spaces: Spaces = Spaces(db, sync, clock, onDeleted = { blobs.forgetSpaces(it) })
 
+    /** End-to-end encryption's keys (B12): public keys and wrapped space keys, never a secret. */
+    public val keys: Keys = Keys(db, sync, clock)
+
     /** Push messages to devices without an open events stream; `main` starts its sending. */
     public val push: Push = Push(db, sync, clock, pushConfig)
 
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push))
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push))
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys))
 }
 
 /**
@@ -154,6 +158,7 @@ public fun Application.kpuiModule(services: Services) {
         services.auth.install(this, services.trustForwardedHeaders)
         services.sync.install(this, services.auth, services.eventsHeartbeat)
         services.spaces.install(this, services.auth)
+        services.keys.install(this, services.auth)
         services.blobs.install(this, services.auth)
         services.photos.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)

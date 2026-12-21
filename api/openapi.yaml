@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.9.0
+  version: 0.10.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -19,7 +19,7 @@ info:
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
     QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
-    a picture (B9).
+    a picture (B9). 0.10.x: keys of end-to-end encryption (B12).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -59,6 +59,21 @@ tags:
       uploading blobs) and read the account, but nothing else: the account, its devices, its
       tokens, push, export and erasure, and managing spaces need a device. Anything else is a
       403 with `auth.scope_missing`.
+  - name: keys
+    description: |
+      End-to-end encryption (B12). The server stores public keys and space keys wrapped for
+      each recipient, and never a secret: keys are made, wrapped and unwrapped on the devices.
+      A device sets its X25519 and Ed25519 public keys once (`setDeviceKeys`); an account may
+      set the public half of a recovery key whose secret the user writes down
+      (`setRecoveryKey`). The space's owner turns encryption on, and later rotates, by adding a
+      key wrapped for every recipient (`createSpaceKey`); from then on the space takes only
+      `e2ee-v1` payloads under one of its keys (`sync.encryption_required`, `sync.unknown_key`).
+      A device that holds a key wraps it for recipients that have none yet, such as a new
+      device or a member who joined (`addKeyEnvelopes`). When a recipient that holds the current
+      key is gone (a device signed out, a member left or was removed), `getSpaceKeys` says
+      `rotation_needed`, and the owner's device makes a new key for the remaining recipients.
+      Clients read the key state when they start, after an `event: spaces`, and when they meet
+      a `key_id` they have no envelope for.
   - name: spaces
     description: |
       Containers of synced data and their members. Every account has a personal space; shared
@@ -1526,6 +1541,231 @@ paths:
         "507":
           $ref: "#/components/responses/InsufficientStorage"
 
+  /api/v1/devices/current/keys:
+    get:
+      operationId: getDeviceKeys
+      tags: [keys]
+      summary: The public keys of this device.
+      responses:
+        "200":
+          description: The device's keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceKeys"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setDeviceKeys
+      tags: [keys]
+      summary: Set this device's public keys, once.
+      description: |
+        201 the first time; 200 when the same keys are sent again (a retry). Other keys are 409
+        `keys.device_keys_set`: envelopes were made for the first ones, so a device with new
+        keys signs in again as a new device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceKeysUpload"
+      responses:
+        "200":
+          description: The same keys were set already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceKeys"
+        "201":
+          description: The keys are set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceKeys"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/account/recovery-key:
+    get:
+      operationId: getRecoveryKey
+      tags: [keys]
+      summary: The public half of the account's recovery key.
+      responses:
+        "200":
+          description: The recovery key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setRecoveryKey
+      tags: [keys]
+      summary: Set or replace the account's recovery key.
+      description: |
+        The secret half never reaches the server: the app shows it once for the user to write
+        down. A new key drops every envelope made for the old one; the devices wrap the space
+        keys for the new one again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecoveryKeyUpload"
+      responses:
+        "200":
+          description: The recovery key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryKey"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/spaces/{space_id}/keys:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    get:
+      operationId: getSpaceKeys
+      tags: [keys]
+      summary: The space's keys and who may hold them.
+      description: |
+        For any member. `recipients` are the signed-in devices of the members that set keys,
+        and the members' recovery keys, each with whether it has an envelope of the current
+        key. `rotation_needed` is true when a recipient that holds the current key is gone.
+      responses:
+        "200":
+          description: The space's key state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceKeys"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createSpaceKey
+      tags: [keys]
+      summary: Turn encryption on, or rotate the key; the owner only.
+      description: |
+        The new key becomes the current one. Its envelopes must include one for the calling
+        device, and may name only current recipients (`keys.recipient_unknown`); envelopes of
+        recipients that are gone are dropped for every key. Members get `event: spaces`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewSpaceKey"
+      responses:
+        "201":
+          description: The space's key state with the new key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceKeys"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/spaces/{space_id}/keys/envelopes:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+    get:
+      operationId: getKeyEnvelopes
+      tags: [keys]
+      summary: The envelopes this device can open.
+      description: |
+        Every key of the space wrapped for this device, and for the account's recovery key
+        (which a new device opens with the written-down secret, then wraps for itself).
+      responses:
+        "200":
+          description: The envelopes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopeList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/spaces/{space_id}/keys/{key_id}/envelopes:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/KeyId"
+    post:
+      operationId: addKeyEnvelopes
+      tags: [keys]
+      summary: Wrap a key the device holds for recipients that have none yet.
+      description: |
+        Any member, from a device that has an envelope of the key. Envelopes for recipients
+        that have one already are left as they are; `added` counts the new ones.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnvelopesUpload"
+      responses:
+        "200":
+          description: How many envelopes were added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnvelopesAdded"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /api/v1/push/config:
     get:
       operationId: getPushConfig
@@ -1798,7 +2038,9 @@ components:
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
             `blobs.range_not_satisfiable`, `spaces.personal_space`, `spaces.owner_required`,
             `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`,
-            `push.delivery_failed`, `photos.unsupported`, `photos.too_large`.
+            `push.delivery_failed`, `photos.unsupported`, `photos.too_large`,
+            `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
+            `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -2357,7 +2599,10 @@ components:
       type: string
       description: |
         `json`: the payload is the collection's schema, readable by the server.
-        `e2ee-v1`: the payload is base64url ciphertext under `key_id` (roadmap B12).
+        `e2ee-v1`: the payload is base64url ciphertext under `key_id` (roadmap B12). Once a
+        space has a key, it takes only `e2ee-v1` for puts (`sync.encryption_required`), under a
+        key it has (`sync.unknown_key`, not remembered: the same mutation applies once the key
+        is added). Entities written before stay as they are until a client writes them again.
         Extensible.
       enum: [json, e2ee-v1]
     Revision:
@@ -2986,6 +3231,161 @@ components:
               $ref: "#/components/schemas/ThumbnailRef"
             large:
               $ref: "#/components/schemas/ThumbnailRef"
+
+    PublicKey:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{43}$"
+      description: A 32-byte public key (X25519 or Ed25519) in base64url without padding.
+    KeyId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,128}$"
+      description: A space key's id, made by the device that made the key.
+    DeviceKeysUpload:
+      type: object
+      required: [encryption_key, signing_key]
+      properties:
+        encryption_key:
+          $ref: "#/components/schemas/PublicKey"
+        signing_key:
+          $ref: "#/components/schemas/PublicKey"
+    DeviceKeys:
+      type: object
+      required: [device_id, account_id, encryption_key, signing_key, created_at]
+      properties:
+        device_id:
+          $ref: "#/components/schemas/Id"
+        account_id:
+          $ref: "#/components/schemas/Id"
+        encryption_key:
+          $ref: "#/components/schemas/PublicKey"
+        signing_key:
+          $ref: "#/components/schemas/PublicKey"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+    RecoveryKeyUpload:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          $ref: "#/components/schemas/PublicKey"
+    RecoveryKey:
+      type: object
+      required: [public_key, created_at]
+      properties:
+        public_key:
+          $ref: "#/components/schemas/PublicKey"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+    EnvelopeRecipient:
+      type: string
+      enum: [device, recovery]
+      description: |
+        `device`: a device, `recipient_id` its id. `recovery`: an account's recovery key,
+        `recipient_id` the account's id.
+    EnvelopeUpload:
+      type: object
+      required: [recipient, recipient_id, wrapped]
+      properties:
+        recipient:
+          $ref: "#/components/schemas/EnvelopeRecipient"
+        recipient_id:
+          $ref: "#/components/schemas/Id"
+        wrapped:
+          type: string
+          maxLength: 1024
+          pattern: "^[A-Za-z0-9_-]+$"
+          description: The space key wrapped for the recipient's public key, base64url; opaque to the server.
+    NewSpaceKey:
+      type: object
+      required: [key_id, envelopes]
+      properties:
+        key_id:
+          $ref: "#/components/schemas/KeyId"
+        envelopes:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: "#/components/schemas/EnvelopeUpload"
+    EnvelopesUpload:
+      type: object
+      required: [envelopes]
+      properties:
+        envelopes:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: "#/components/schemas/EnvelopeUpload"
+    EnvelopesAdded:
+      type: object
+      required: [added]
+      properties:
+        added:
+          type: integer
+          minimum: 0
+    Envelope:
+      type: object
+      required: [key_id, recipient, recipient_id, wrapped, created_at]
+      properties:
+        key_id:
+          $ref: "#/components/schemas/KeyId"
+        recipient:
+          $ref: "#/components/schemas/EnvelopeRecipient"
+        recipient_id:
+          $ref: "#/components/schemas/Id"
+        wrapped:
+          type: string
+        by_device_id:
+          $ref: "#/components/schemas/Id"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+    EnvelopeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Envelope"
+    KeyRecipient:
+      type: object
+      required: [recipient, recipient_id, account_id, encryption_key, has_current_key]
+      properties:
+        recipient:
+          $ref: "#/components/schemas/EnvelopeRecipient"
+        recipient_id:
+          $ref: "#/components/schemas/Id"
+        account_id:
+          $ref: "#/components/schemas/Id"
+        encryption_key:
+          $ref: "#/components/schemas/PublicKey"
+        signing_key:
+          $ref: "#/components/schemas/PublicKey"
+        has_current_key:
+          type: boolean
+    SpaceKeys:
+      type: object
+      required: [space_id, rotation_needed, keys, recipients]
+      properties:
+        space_id:
+          $ref: "#/components/schemas/Id"
+        key_id:
+          $ref: "#/components/schemas/KeyId"
+        rotation_needed:
+          type: boolean
+        keys:
+          type: array
+          items:
+            type: object
+            required: [key_id, created_at]
+            properties:
+              key_id:
+                $ref: "#/components/schemas/KeyId"
+              created_at:
+                $ref: "#/components/schemas/Timestamp"
+        recipients:
+          type: array
+          items:
+            $ref: "#/components/schemas/KeyRecipient"
 
     UploadRequest:
       type: object

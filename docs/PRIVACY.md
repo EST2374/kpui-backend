@@ -90,6 +90,9 @@ account is deleted.
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |
 | Push endpoints (`push_subscriptions`) | per device session: the address its UnifiedPush distributor gave it, the device's public key and secret for encrypting messages, when it was set, since when it fails | until the device signs out, sets another or none, or 30 days after it began to fail |
+| Device keys (`device_keys`) | per device session: its public keys for encryption (X25519) and signing (Ed25519), when they were set | until the device's session is purged or the account is erased |
+| Recovery key (`recovery_keys`) | the public half of the account's recovery key, when it was set; the secret half never reaches the server | until replaced or the account is erased |
+| Space keys and envelopes (`space_keys`, `key_envelopes`) | the ids of a space's keys, when and by which device each was made; each key wrapped for a device or a recovery key (ciphertext the server cannot open), who wrapped it, when | while the space exists; a gone recipient's envelopes until the next rotation |
 | Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
 | Passkey challenges (memory only) | a random challenge per ceremony, with the account when adding a passkey | five minutes, or until used; gone at restart |
@@ -107,7 +110,10 @@ token of the first start is printed to the log once and stored only as a hash, l
 
 ## What the server can see
 
-Until end-to-end encryption (B12): the content of notes, tasks, files and photos, and their
-metadata. With it: who has an account, which devices it has, which spaces exist and who is in
+In a plaintext space: the content of notes, tasks, files and photos, and their metadata. In
+an end-to-end encrypted space (B12; the owner turns it on, and the space then takes only
+encrypted payloads), the server holds ciphertext and keys it cannot open; it still sees which
+devices of which members hold which key, and items written before encryption was turned on
+until a device writes them again. With it: who has an account, which devices it has, which spaces exist and who is in
 them, when and how much each device syncs, and the size of items and files. The apps' privacy
 pages say this in plain words.

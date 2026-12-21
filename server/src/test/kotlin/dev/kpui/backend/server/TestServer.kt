@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.sync.Collections
@@ -37,7 +38,7 @@ class ServerTest(
  */
 fun serverTest(
     trustForwardedHeaders: Boolean = false,
-    collections: Collections = Collections(NotesCollections.all),
+    collections: Collections = Collections(NotesCollections.all + FilesCollections.all),
     eventsHeartbeat: Duration = 25.seconds,
     blobsConfig: BlobsConfig = BlobsConfig(),
     pushConfig: PushConfig = PushConfig(),

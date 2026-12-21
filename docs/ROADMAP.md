@@ -21,7 +21,7 @@ keeps the app's side.
 
 - [x] B6 Blob storage and resumable uploads · Depends on: B2
 - [x] B7 Shared spaces for a family · Depends on: B2
-- [ ] B8 Files (Drive) · Depends on: B6
+- [x] B8 Files (Drive) · Depends on: B6
 - [ ] B9 Photos: backup, albums, thumbnails, EXIF · Depends on: B6
 - [x] B10 Push without Google (UnifiedPush) · Depends on: B2 · Mirrors: kpui#217 (server side)
 - [x] B11 Passkeys, adding a device by QR code, API tokens · Depends on: B1

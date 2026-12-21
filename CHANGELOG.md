@@ -5,6 +5,17 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B8: Files (module `files`): the `files` and `folders` collections of the sync engine. A
+  file's content and up to 50 versions are blobs of its space, listed in the entity's
+  `blob_refs`, so a version keeps its bytes while it is listed. Names may not be empty, `.`,
+  `..` or contain `/` or NUL. The tree, moving, renaming, the trash and versions (30 days
+  each) are clients' rules in the contract; the server checks the schemas only, so the
+  collections work with encrypted payloads too. WebDAV is left for later
+  (`docs/architecture.md`). `PayloadChecks.integer` for whole numbers. No migration, no new
+  dependencies.
+- Contract 0.8.0: the collections `files` and `folders` with `FilePayload`, `FolderPayload`,
+  `FileContent` and `FileName`.
+
 - B11, third part: passkeys (WebAuthn Level 3) as a second way to sign in. A device adds one
   with the password again (`POST /api/v1/account/passkeys/options`, then
   `POST /api/v1/account/passkeys` with the authenticator's answer); a device signs in with it

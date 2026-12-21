@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import dev.kpui.backend.sync.install
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.privacy.Privacy
 import dev.kpui.backend.privacy.Retention
@@ -55,7 +56,7 @@ public class Services(
     /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
     public val trustForwardedHeaders: Boolean = false,
     /** The collections of the feature modules. */
-    public val collections: Collections = Collections(NotesCollections.all),
+    public val collections: Collections = Collections(NotesCollections.all + FilesCollections.all),
     /** How often the events stream sends a keep-alive comment. */
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
     /** How long the server keeps what it no longer needs. */

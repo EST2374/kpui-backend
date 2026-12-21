@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.7.0
+  version: 0.8.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -17,7 +17,8 @@ info:
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
-    QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11).
+    QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
+    `files` and `folders` collections (B8).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -2291,9 +2292,10 @@ components:
       pattern: "^[a-z][a-z0-9_]{0,47}$"
       description: |
         A collection of the sync engine. Known: `notes`, `note_folders`, `tasks`,
-        `task_lists`. The payload schema of each is `NotePayload`, `NoteFolderPayload`,
-        `TaskPayload` and `TaskListPayload`. More come with later roadmap items; clients
-        skip entities of collections they do not know.
+        `task_lists`, `files`, `folders`. The payload schema of each is `NotePayload`,
+        `NoteFolderPayload`, `TaskPayload`, `TaskListPayload`, `FilePayload` and
+        `FolderPayload`. More come with later roadmap items; clients skip entities of
+        collections they do not know.
     PayloadFormat:
       type: string
       description: |
@@ -2611,6 +2613,108 @@ components:
         order:
           type: string
           maxLength: 64
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+
+    FileName:
+      type: string
+      maxLength: 255
+      pattern: "^(?!\\.{1,2}$)[^/\\u0000]+$"
+      description: |
+        Not empty, no `/` and no NUL, and not `.` or `..`. Characters that some file systems
+        refuse (`\`, `:` on Windows) are the client's to replace where it writes the file.
+    FileContent:
+      type: object
+      required: [sha256, size]
+      properties:
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1099511627776
+        modified_at:
+          $ref: "#/components/schemas/Timestamp"
+    FilePayload:
+      type: object
+      description: |
+        Collection `files` (B8), at most 64 KiB. A file's bytes are a blob of its space
+        (`sha256`, uploaded first), and so is every version kept; the entity lists all of them
+        in `blob_refs`, which keeps them stored. `media_type` is the client's guess from the
+        name or the bytes.
+
+        Merge rule: `name`, `folder_id`, `media_type` and `trashed_at` by `field_clock`. The
+        content (`sha256`, `size`, `modified_at`) is one field, `field_clock.content`: the side
+        with the larger value keeps it, and the other side's content, if it differs, becomes a
+        version with `replaced_at` set to the merge's time, so that no write is lost. `versions`
+        merge as the union by `sha256`, newest `replaced_at` first.
+
+        Versions: writing new content puts the old one first in `versions` with `replaced_at`.
+        A client drops versions replaced more than 30 days ago, and the oldest ones beyond 50,
+        whenever it writes the file. The trash: moving a file there sets `trashed_at`; a client
+        deletes files trashed more than 30 days ago, and the user may empty the trash earlier.
+        A deletion wins over an edit made offline. A blob that no entity refers to any more is
+        removed after 7 days (B6).
+      required: [name, sha256, size]
+      properties:
+        name:
+          $ref: "#/components/schemas/FileName"
+        folder_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+          description: The folder it is in; null at the top of the space.
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1099511627776
+        modified_at:
+          $ref: "#/components/schemas/Timestamp"
+        media_type:
+          type: string
+          maxLength: 255
+        trashed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        versions:
+          type: array
+          maxItems: 50
+          items:
+            allOf:
+              - $ref: "#/components/schemas/FileContent"
+              - type: object
+                required: [replaced_at]
+                properties:
+                  replaced_at:
+                    $ref: "#/components/schemas/Timestamp"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    FolderPayload:
+      type: object
+      description: |
+        Collection `folders` (B8), at most 16 KiB. Merge rule: every field by `field_clock`;
+        a deletion wins over an edit. Two folders of one parent may have the same name; the
+        client shows them as they are. A folder whose parents lead back to itself (two moves
+        made offline) is shown at the top of the space until the user moves it. Trashing or
+        deleting a folder is the client's walk over what it holds: the files and folders in it
+        get `trashed_at` or are deleted one by one, so that every device sees each change.
+      required: [name]
+      properties:
+        name:
+          $ref: "#/components/schemas/FileName"
+        parent_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        trashed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
         field_clock:
           $ref: "#/components/schemas/FieldClock"
 

@@ -8,11 +8,11 @@ S3-compatible storage under Docker Compose for more. The apps are built with
 in the workspace's `AGENTS.md` (`~/Work/kpui/AGENTS.md`). This file is the briefing for every
 coding agent and contributor in this repository.
 
-**Status:** B0 to B3, B5 to B7, B10 and B11 have landed: the build, the server with `/healthz` and
+**Status:** B0 to B3, B5 to B8, B10 and B11 have landed: the build, the server with `/healthz` and
 `/readyz`, the test fixtures, the image, accounts, device sessions and invites, the sync engine,
 the notes and tasks collections, export and erasure of an account, the retention job, backups,
 blobs with resumable uploads on the file system or S3, shared spaces with members, roles
-and invitations, push through UnifiedPush, and API tokens, adding a device by QR code, TOTP
+and invitations, files and folders over blobs, push through UnifiedPush, and API tokens, adding a device by QR code, TOTP
 and passkeys. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
@@ -59,7 +59,8 @@ notes/             the notes and tasks collections: schemas, validation, limits 
 privacy/           export, erasure, retention jobs                                           (B5)
 blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)
 push/              UnifiedPush endpoints and content-free Web Push messages                  (B10)
-files/ photos/ pim/                                                                          (phase 2, 3)
+files/             the files and folders collections: schemas, versions over blobs           (B8)
+photos/ pim/                                                                                (phase 2, 3)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
 deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3), the smoke test, backup and restore

@@ -85,7 +85,7 @@ account is deleted.
 | Invites (`invites`) | SHA-256 hash, purpose, role, who made it, creation, expiry and use times | until 30 days after use or expiry |
 | Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |
 | Space invitations (`space_invitations`) | SHA-256 hash of the token, space, role, who made it, creation and expiry times | until used or withdrawn, or 30 days after expiry |
-| Entities (`entities`) | the items of the apps (notes, tasks, folders, lists), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
+| Entities (`entities`) | the items of the apps (notes, tasks, folders, lists, files and their versions), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |

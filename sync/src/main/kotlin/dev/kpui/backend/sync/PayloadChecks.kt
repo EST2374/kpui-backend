@@ -59,6 +59,14 @@ public class PayloadChecks internal constructor(
         if (value !is JsonPrimitive || value.isString || value.booleanOrNull == null) error(at(name), "must be true or false")
     }
 
+    /** A whole number from [min] to [max]. */
+    public fun integer(name: String, required: Boolean = false, min: Long = Long.MIN_VALUE, max: Long = Long.MAX_VALUE) {
+        val value = value(name, required) ?: return
+        val number = (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+        if (number == null) return error(at(name), "must be a whole number")
+        if (number < min || number > max) error(at(name), "must be from $min to $max")
+    }
+
     /** A UUID, or null if [nullable]. */
     public fun id(name: String, required: Boolean = false, nullable: Boolean = false) {
         val value = value(name, required) ?: return

@@ -313,6 +313,28 @@ that is stated in the privacy page.
   made by the phone (which can decode what its camera writes) and uploaded, or made by the
   server for plaintext uploads from elsewhere.
 
+### Files (B8)
+
+- Two collections of the `files` module: `folders` (name, parent, `trashed_at`) and `files`
+  (name, folder, the content as a blob's SHA-256 and size, media type, `trashed_at`, and up to
+  50 `versions`). The entity's `blob_refs` list the content and every version, so a version
+  keeps its bytes for as long as it is listed, and a blob no file lists any more is collected
+  a week later like any other.
+- The tree, moving, renaming, the trash (30 days) and versions (30 days, 50 at most) are the
+  clients' rules, written in the contract's descriptions of `FilePayload` and
+  `FolderPayload`; the server stores the payloads and checks their schema, nothing more. That
+  keeps the same collections working when payloads are ciphertext (B12), where the server could
+  not see names, folders or times anyway. Concurrent changes of a file's content do not lose a
+  write: the merge keeps one side as the content and the other as a version.
+- Moving a folder is one change of its `parent_id`; trashing or deleting one is a change of
+  each item in it, so that a device that was offline learns of every item. A folder that two
+  offline moves put inside itself is shown at the top until the user moves it.
+- **WebDAV, considered and left for later.** A WebDAV view for desktop file managers would
+  have to read names and folders and write entities on the clients' behalf, which this server
+  avoids (it must work on ciphertext, and the merge rules live in the clients). It fits better
+  as a small program on the desktop that syncs like an app and serves WebDAV locally, or as an
+  optional module for plaintext spaces once an app needs it.
+
 ## Contacts and calendar (phase 3)
 
 Contacts and calendar speak CardDAV and CalDAV (RFC 6352, RFC 4791), so DAVx⁵, Thunderbird,

@@ -1,5 +1,6 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.pim.DAV_PATH
 import dev.kpui.backend.testing.Contract
 import java.io.File
 import kotlin.test.Test
@@ -8,7 +9,8 @@ import kotlin.test.assertTrue
 
 /**
  * The server and the contract describe the same routes: every served route is in the contract,
- * and every operation of the contract is served or listed in `api/not-implemented.txt`.
+ * and every operation of the contract is served or listed in `api/not-implemented.txt`. CardDAV
+ * is left out: its routes are RFC 6352's, with methods that OpenAPI cannot describe.
  */
 class ContractCoverageTest {
     private val notImplemented: Set<String> by lazy {
@@ -21,7 +23,7 @@ class ContractCoverageTest {
     private fun served(): List<ServedRoute> {
         lateinit var routes: List<ServedRoute>
         serverTest {
-            builder.application { routes = servedRoutes() }
+            builder.application { routes = servedRoutes().filter { it.path != DAV_PATH } }
             builder.startApplication()
         }
         return routes

@@ -21,6 +21,7 @@ import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.util.AttributeKey
+import java.util.Base64
 import java.util.UUID
 
 private val PrincipalKey = AttributeKey<Principal>("kpui.principal")
@@ -31,8 +32,8 @@ public val ApplicationCall.principal: Principal
 
 /**
  * Which API tokens a group of routes takes (docs/architecture.md, "Authentication and
- * devices"). Devices may use every route; an API token needs [read] for `GET` and `HEAD` and
- * [write] for every other method. A null scope means that no token may do it, so
+ * devices"). Devices may use every route; an API token needs [read] for the methods that only
+ * read (`GET`, `HEAD` and WebDAV's `PROPFIND` and `REPORT`) and [write] for every other method. A null scope means that no token may do it, so
  * [DEVICES_ONLY], the default, keeps tokens away from everything that manages the account.
  */
 public class TokenAccess private constructor(
@@ -43,11 +44,13 @@ public class TokenAccess private constructor(
     /** The scope an API token needs for [method], or null if no token may use the route. */
     internal fun allows(method: String, scopes: Set<String>): Boolean {
         if (anyToken) return true
-        val needed = if (method == "GET" || method == "HEAD") read else write
+        val needed = if (method in READING) read else write
         return needed != null && needed in scopes
     }
 
     public companion object {
+        private val READING = setOf("GET", "HEAD", "PROPFIND", "REPORT")
+
         /** Devices only: the account, its devices, tokens, push, export and erasure. */
         public val DEVICES_ONLY: TokenAccess = TokenAccess(null, null, anyToken = false)
 
@@ -63,17 +66,22 @@ private class AuthenticationConfig {
     lateinit var auth: Auth
     var limitPerSession: Boolean = false
     var tokens: TokenAccess = TokenAccess.DEVICES_ONLY
+    var basic: Boolean = false
 }
 
 private val Authentication = createRouteScopedPlugin("KpuiAuthentication", ::AuthenticationConfig) {
     val auth = pluginConfig.auth
     val limited = pluginConfig.limitPerSession
     val tokens = pluginConfig.tokens
+    val basic = pluginConfig.basic
     onCall { call ->
         val header = call.request.headers[HttpHeaders.Authorization]
         val token = header?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
-        if (token.isNullOrEmpty()) throw Auth.unauthorized(AuthCodes.INVALID_CREDENTIALS, "This route needs an access token.")
-        val principal = auth.authenticate(token)
+        val principal = when {
+            !token.isNullOrEmpty() -> auth.authenticate(token)
+            basic -> authenticateBasic(auth, header)
+            else -> throw Auth.unauthorized(AuthCodes.INVALID_CREDENTIALS, "This route needs an access token.")
+        }
         val scopes = principal.scopes
         if (scopes != null && !tokens.allows(call.request.local.method.value, scopes)) {
             throw ProblemException(
@@ -87,15 +95,45 @@ private val Authentication = createRouteScopedPlugin("KpuiAuthentication", ::Aut
 }
 
 /**
+ * The principal of HTTP Basic credentials (RFC 7617): the account's username, with an API token
+ * as the password. Never the account's own password: it would be sent with every request, an
+ * app on the phone would keep it, and a second factor could not be asked for.
+ */
+private suspend fun authenticateBasic(auth: Auth, header: String?): Principal {
+    val credentials = header?.takeIf { it.startsWith("Basic ", ignoreCase = true) }?.substring(6)?.trim()
+        ?.let { runCatching { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }.getOrNull() }
+    val username = credentials?.substringBefore(':', "")
+    val token = credentials?.substringAfter(':', "")
+    try {
+        if (!username.isNullOrEmpty() && !token.isNullOrEmpty()) {
+            val principal = auth.authenticate(token)
+            // A token under another name is a mix-up of two accounts, on a family's shared
+            // tablet for example; better refused than the wrong person's contacts.
+            if (auth.account(principal).username.equals(username.trim(), ignoreCase = true)) return principal
+        }
+    } catch (refused: ProblemException) {
+        throw ProblemException(refused.problem, BASIC_CHALLENGE)
+    }
+    throw ProblemException(
+        Problem(title = "Unauthorized", status = 401, code = AuthCodes.INVALID_CREDENTIALS, detail = "Sign in with your username and an API token as the password."),
+        BASIC_CHALLENGE,
+    )
+}
+
+private val BASIC_CHALLENGE = mapOf(HttpHeaders.WWWAuthenticate to "Basic realm=\"kpui\", charset=\"UTF-8\"")
+
+/**
  * Routes inside [build] need a valid access token (`Authorization: Bearer ...`); they read who
  * called with [principal]. With [limitPerSession], each device session also gets
  * [AuthLimits.perSession]; only routes whose contract documents a 429 may set it. [tokens] says
- * which API tokens may call them (none by default).
+ * which API tokens may call them (none by default). With [basic] an API token may also come as
+ * the password of HTTP Basic, the one way of signing in that every CardDAV client has.
  */
 public fun Route.authenticated(
     auth: Auth,
     limitPerSession: Boolean = false,
     tokens: TokenAccess = TokenAccess.DEVICES_ONLY,
+    basic: Boolean = false,
     build: Route.() -> Unit,
 ): Route {
     // A child route of its own, so that the plugin applies to [build]'s routes only.
@@ -109,6 +147,7 @@ public fun Route.authenticated(
         this.auth = auth
         this.limitPerSession = limitPerSession
         this.tokens = tokens
+        this.basic = basic
     }
     child.build()
     return child

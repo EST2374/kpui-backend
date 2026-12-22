@@ -2,10 +2,10 @@
 # Starts the image with Compose on SQLite, on PostgreSQL, with blobs in S3 (SeaweedFS) and with the
 # Matrix homeserver (signing in there, its backup, erasing an account there), and
 # checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of
-# a picture, checks a signature over a device's keys, backs up and restores, and goes unready
-# (503) while PostgreSQL or S3 is down. CI runs it after building the image; it catches what the
-# tests cannot, such as a JDK module missing from the jlink runtime or a container setting that
-# breaks the SQLite driver.
+# a picture, checks a signature over a device's keys, stores a contact over CardDAV, backs up and
+# restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building the
+# image; it catches what the tests cannot, such as a JDK module missing from the jlink runtime or
+# a container setting that breaks the SQLite driver.
 #
 #   deploy/smoke-test.sh          (uses ports 8080 and 8008 on localhost; removes its volumes afterwards)
 #
@@ -119,6 +119,24 @@ verify_device() {
   rm -rf "$dir"
 }
 
+# Stores a contact over CardDAV with an API token, and finds it in the address book: the XML
+# parser of the image's runtime (B13).
+contact() {
+  local token home book
+  token="$(curl -sf -H "Authorization: Bearer $access" -H 'Content-Type: application/json' localhost:8080/api/v1/tokens \
+    -d '{"name":"Smoke test","scopes":["contacts:read","contacts:write"],"expires_in_days":1,"password":"smoke-test-password"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')"
+  home="$(curl -sfL -u "admin:$token" -X PROPFIND -H 'Depth: 0' localhost:8080/.well-known/carddav | grep -oE '/dav/principals/[^<]+' | head -1)"
+  home="${home/principals/addressbooks}"
+  book="$(curl -sf -u "admin:$token" -X PROPFIND -H 'Depth: 1' "localhost:8080$home" | grep -oE "$home[^</]+/" | head -1)"
+  [[ -n "$book" ]] || { echo "CardDAV shows no address book" >&2; return 1; }
+  printf 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:smoke\r\nFN:Smoke Test\r\nEND:VCARD\r\n' \
+    | curl -sf -o /dev/null -u "admin:$token" -H 'Content-Type: text/vcard' --data-binary @- -X PUT "localhost:8080${book}smoke.vcf" \
+    || { echo "storing a contact over CardDAV failed" >&2; return 1; }
+  curl -sf -u "admin:$token" -X REPORT "localhost:8080$book" \
+    -d '<C:addressbook-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><C:address-data/></prop><C:filter><C:prop-filter name="FN"><C:text-match>smoke</C:text-match></C:prop-filter></C:filter></C:addressbook-query>' \
+    | grep -q 'FN:Smoke Test' || { echo "CardDAV does not find the contact" >&2; return 1; }
+}
+
 # The server's VAPID key for push (B10), made at its first start: elliptic curves in the image.
 vapid_key() {
   curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
@@ -215,6 +233,7 @@ run() {
   first_account "$@"
   photo
   verify_device
+  contact
   matrix=""
   if docker compose "$@" config --services | grep -qx matrix; then matrix_login; fi
   backup_and_restore

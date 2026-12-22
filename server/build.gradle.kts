@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":push"))
     implementation(project(":oidc"))
     implementation(project(":chat"))
+    implementation(project(":pim"))
     implementation(project(":feedback"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)

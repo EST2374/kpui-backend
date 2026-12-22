@@ -305,6 +305,7 @@ public class SyncEngine(
             )
         }
         relink(connection, mutation.spaceId, mutation.id, current?.blobRefs.orEmpty(), refs, now)
+        collections[mutation.collection]?.index?.written(connection, mutation.spaceId, mutation.id, seq, if (delete) null else mutation.payload as? JsonObject)
         return applied(mutation, seq) to seq
     }
 

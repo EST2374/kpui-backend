@@ -134,6 +134,35 @@ later makes every passkey made before useless (passwords keep working).
 A phone without a passkey provider (no Google services and no other password manager that
 holds passkeys) cannot use them; the password stays.
 
+## Contacts on phones and in mail programs (CardDAV)
+
+Contacts sync with every app that speaks CardDAV, such as DAVx⁵ on Android, the contacts of an
+iPhone or a Mac, and Thunderbird. There is nothing to turn on; it needs TLS, since most of them
+refuse to sign in without. Each app gets a password of its own that opens contacts and nothing
+else, and can be deleted alone: an API token, made on a device that is signed in here. Until
+kpui's apps have a page for it, from a shell:
+
+```sh
+server=https://kpui.example.org
+access=$(curl -s "$server/api/v1/auth/login" -H 'Content-Type: application/json' -d '{
+  "username": "anna", "password": "...", "device": {"name": "Shell", "platform": "linux"}
+}' | jq -r .access_token)
+curl -s "$server/api/v1/tokens" -H "Authorization: Bearer $access" -H 'Content-Type: application/json' -d '{
+  "name": "DAVx5", "scopes": ["contacts:read", "contacts:write"], "expires_in_days": 365, "password": "..."
+}' | jq -r .token
+```
+
+An account with TOTP adds `"totp_code"` to the first request. Then, in the app:
+
+- **Server or base URL**: `https://kpui.example.org`; the app finds the rest.
+- **Username**: the account's. **Password**: the token (`kpui_pat_...`), never the account's own
+  password, which is refused here.
+
+The first address book is called "Contacts" and can be renamed; the ones of shared spaces are
+listed with it. A token lasts a year at most, and the app asks for a password again after that.
+Your proxy must pass on `/.well-known/carddav` and `/dav/` with every method (`PROPFIND`,
+`REPORT`, ...), as Caddy does.
+
 ## One account for other servers (OpenID Connect)
 
 The Matrix homeserver for chat (roadmap B15) signs people in with the accounts of this server,

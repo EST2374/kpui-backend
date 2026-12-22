@@ -107,7 +107,7 @@ server ──► notes, files, photos, pim, push, oidc, chat, feedback, privacy 
   showed it is signed in; a new code replaces that device's earlier one. Wrong codes count
   against the client address like failed sign-ins.
 - **API tokens (B11)** for scripts: made by a device with the password again, named, with
-  scopes (`sync:read`, `sync:write`) and an expiry of at most a year, at most 50 per account.
+  scopes (`sync:read`, `sync:write`, `contacts:read`, `contacts:write`) and an expiry of at most a year, at most 50 per account.
   A token is a row of `sessions` of kind `token`, so that what refers to sessions (mutation
   results, the device that changed an entity) works for scripts, and revoking, retention and
   erasure need nothing new. Routes say which tokens they take (`TokenAccess`): reading data
@@ -427,8 +427,38 @@ things are; that is stated in the privacy page.
 
 Contacts and calendar speak CardDAV and CalDAV (RFC 6352, RFC 4791), so DAVx⁵, Thunderbird,
 GNOME and the kpui apps all work, and kpui's apps also work with Nextcloud or an EU provider.
-Whether this server implements DAV itself on top of its store or ships a DAV server beside it
-with shared sign-in is decided when the slice starts (D3 in the roadmap).
+The server implements DAV itself on top of its store (D3 in the roadmap). Contacts are done
+(B13, module `pim`); the calendar follows (B14).
+
+- **One store, two ways in.** An address book and a contact are entities of the collections
+  `address_books` and `contacts`. kpui's apps sync them like notes; everyone else uses CardDAV,
+  whose every change goes through the same `SyncEngine.push`. So sharing, roles, conflicts, the
+  events stream, push, export and erasure hold for both without code of their own.
+- **A contact is its vCard**, version 3.0, as text and exactly as it was written. Mapping it to
+  fields would lose whatever this server or an app does not know. The server reads only what
+  the protocol needs: the `UID`, and the properties a client filters by.
+- **Finding things by address.** A CardDAV client picks the last part of a contact's address.
+  It is in the payload (`resource_name`), and `dav_resources` indexes it with the address book
+  and the `UID`. A collection's `EntityIndex` writes that in the push's transaction, so the
+  index holds for the apps' changes too, and listing an address book reads no vCards. A
+  tombstone has no payload, so `dav_removed` remembers which address went from which address
+  book, and at which revision, until the tombstones of the space are purged.
+- **ETags and sync tokens** come from revisions. A contact's ETag is its `rev`, and `If-Match`
+  becomes the push's `base_rev`, checked again in its transaction. The sync token (RFC 6578) is
+  the epoch and the address book's last change, not the space's: otherwise each edited note
+  would make every phone ask for contacts. A token from before a restore or a purge is refused
+  (`valid-sync-token`), and the client starts anew.
+- **Signing in** is HTTP Basic, all that most clients have: the username, and as the password
+  an API token with `contacts:read` and `contacts:write`, which open nothing else. The
+  account's own password is refused: a client would keep it and send it with every request,
+  past the second factor.
+- **Addresses**: `/dav/addressbooks/<account>/<address book>/<contact>`. Address books of all
+  the account's spaces are listed together. Those of shared spaces are named by their ids, not
+  by a name another member chose; a viewer's say that they are read-only.
+- **Encrypted spaces have no CardDAV**, since the protocol needs vCards the server can read.
+  kpui's apps sync the contacts in them as ciphertext.
+- **Left out**: vCard 4.0 (a client is told what is taken, and every one speaks 3.0), `COPY`,
+  `MOVE` and locks, which address book clients do not need, and the directory of other users.
 
 ## Chat
 

@@ -17,7 +17,8 @@ and passkeys. B12 (end-to-end encryption) has its server part: device and
 recovery keys, space keys wrapped per recipient, encrypted-only spaces, rotation when a holder
 is gone, and device verification (signatures over keys); what is left of it is on the devices
 (kpui). B15 (chat on Matrix) has its server part: the OpenID Connect provider, the homeserver's
-Compose files, Matrix names and their erasure; what is left is kpui's messenger. Next are B4 (the first slice, in
+Compose files, Matrix names and their erasure; what is left is kpui's messenger. B13 (contacts)
+has its server part, CardDAV included; what is left is kpui's Contacts app. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
@@ -70,7 +71,7 @@ chat/              the Matrix homeserver beside the server: its address, names, 
 feedback/          the apps' feedback form for people without a GitHub account: reports become issues
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
-pim/                                                                                        (phase 3)
+pim/               contacts: the address_books and contacts collections, and CardDAV over them (B13)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
 deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3, ntfy, Matrix), the smoke test, backup and restore
@@ -91,7 +92,8 @@ continue without a named item, take the first open one whose dependencies have l
   Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`). Route tests
   use `serverTest { }` (in `server`'s tests), whose `client` fails on any response outside the
   contract; `ContractCoverageTest` checks that served routes and the contract agree, with
-  `api/not-implemented.txt` for what is still to come.
+  `api/not-implemented.txt` for what is still to come. CardDAV below `/dav/` is the one
+  exception: its contract is RFC 6352, and `CardDavTest` holds it to that with a plain client.
 - **One sync engine.** Every type of user data that apps keep offline is a collection of the
   sync engine (`sync/`), not a set of CRUD routes of its own. A module defines its collections
   (name, payload schema, size limits) and the server-side work it does on them; it never
@@ -143,6 +145,7 @@ and ticks the roadmap's checkbox when an item lands.
 
 - Kotlin on the JVM with Ktor; SQLite by default, PostgreSQL as the second dialect;
   end-to-end encryption prepared in the protocol, implemented in phase 2.
-- Contacts and calendar speak CardDAV and CalDAV, so any client and any other server work.
+- Contacts and calendar speak CardDAV and CalDAV, so any client and any other server work;
+  this server implements them itself on the sync store (D3 in `docs/ROADMAP.md`).
 - Chat is Matrix on a Tuwunel homeserver of our own without federation, signing in through
   this server as its OpenID Connect provider (D1 in `docs/ROADMAP.md`). No chat code here.

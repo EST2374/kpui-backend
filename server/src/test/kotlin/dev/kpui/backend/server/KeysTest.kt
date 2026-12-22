@@ -27,6 +27,9 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -267,5 +270,94 @@ class KeysTest {
             setBody("""{"encryption_key":"${key()}","signing_key":"${key()}"}""")
         }.status)
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/spaces/${UUID.randomUUID()}/keys") { bearerAuth(phone.accessToken) }.status)
+    }
+
+    @Test
+    fun aRequestMayCarryAsManyEnvelopesAsTheContractAllows() = serverTest {
+        val phone = signIn("alice")
+        val space = phone.account.personalSpaceId
+        setKeys(phone)
+        // 2000 envelopes of the longest wrapped key: far beyond the 64 KiB other routes take.
+        val longest = "A".repeat(1024)
+        val strangers = (1 until 2000).map { """{"recipient":"device","recipient_id":"${UUID.randomUUID()}","wrapped":"$longest"}""" }
+        val full = createKey(phone, space, "k1", envelope(phone), *strangers.toTypedArray())
+        assertEquals(HttpStatusCode.UnprocessableEntity, full.status, "read and checked, not refused for its size")
+        assertEquals(KeyCodes.RECIPIENT_UNKNOWN, full.problem().code)
+        assertEquals(HttpStatusCode.Created, createKey(phone, space, "k1", envelope(phone)).status)
+        assertEquals(KeyCodes.RECIPIENT_UNKNOWN, addEnvelopes(phone, space, "k1", *strangers.toTypedArray()).problem().code)
+        val tooMany = createKey(phone, space, "k2", envelope(phone), *strangers.toTypedArray(), strangers.first().replace(longest, "B"))
+        assertEquals(HttpStatusCode.BadRequest, tooMany.status)
+    }
+
+    @Test
+    fun devicesThatWrapForTheSameNewDeviceAtOnceBothSucceed() = serverTest {
+        // A new device shows up, and every device that holds the key hears of it at the same moment.
+        val phone = signIn("alice")
+        val laptop = signIn("alice", "Laptop")
+        val space = phone.account.personalSpaceId
+        setKeys(phone)
+        setKeys(laptop)
+        assertEquals(HttpStatusCode.Created, createKey(phone, space, "k1", envelope(phone), envelope(laptop)).status)
+        repeat(12) { round ->
+            val fresh = signIn("alice", "Tablet $round")
+            val encryption = key()
+            val signing = key()
+            val (first, second) = coroutineScope {
+                listOf(async { setKeys(fresh, encryption, signing) }, async { setKeys(fresh, encryption, signing) }).awaitAll()
+            }
+            assertEquals(setOf(HttpStatusCode.Created, HttpStatusCode.OK), setOf(first.status, second.status), "the same keys twice at once")
+            val added = coroutineScope {
+                listOf(phone, laptop, phone, laptop).map { holder -> async { addEnvelopes(holder, space, "k1", envelope(fresh)) } }.awaitAll()
+            }
+            assertEquals(listOf(HttpStatusCode.OK), added.map { it.status }.distinct(), added.map { it.bodyAsText() }.toString())
+            assertEquals(1, added.sumOf { it.body<EnvelopesAdded>().added }, "one of them wrapped it")
+        }
+        // Two rotations to the same id at once: one makes the key, the other hears that it exists.
+        val rotations = coroutineScope { listOf(async { createKey(phone, space, "k2", envelope(phone)) }, async { createKey(phone, space, "k2", envelope(phone)) }).awaitAll() }
+        assertEquals(setOf(HttpStatusCode.Created, HttpStatusCode.Conflict), rotations.map { it.status }.toSet())
+        // And two recovery keys set at once leave one of them, not an error.
+        val recovery = coroutineScope {
+            (1..4).map {
+                async {
+                    client.put("/api/v1/account/recovery-key") {
+                        bearerAuth(phone.accessToken)
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"public_key":"${key()}"}""")
+                    }
+                }
+            }.awaitAll()
+        }
+        assertEquals(listOf(HttpStatusCode.OK), recovery.map { it.status }.distinct())
+    }
+
+    @Test
+    fun theExportHoldsTheEnvelopesTheAccountCanOpen() = serverTest {
+        val alice = signIn("alice")
+        val bob = signIn("bob")
+        val space = sharedSpace(alice, bob)
+        setKeys(alice)
+        setKeys(bob)
+        val recoveryKey = key()
+        client.put("/api/v1/account/recovery-key") {
+            bearerAuth(alice.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"public_key":"$recoveryKey"}""")
+        }
+        val forRecovery = wrapped()
+        val forBob = wrapped()
+        val created = createKey(
+            alice, space, "k1", envelope(alice),
+            """{"recipient":"recovery","recipient_id":"${alice.account.id}","wrapped":"$forRecovery"}""",
+            """{"recipient":"device","recipient_id":"${bob.device.id}","wrapped":"$forBob"}""",
+        )
+        assertEquals(HttpStatusCode.Created, created.status)
+        // With the written-down secret, the exported ciphertext of the space can be opened: the
+        // export carries the key wrapped for it. Bob's envelope is Bob's.
+        val export = services.keys.exportFiles(UUID.fromString(alice.account.id)).getValue("encryption-keys.json")
+        assertTrue(forRecovery in export, export)
+        assertTrue("\"space_id\": \"$space\"" in export, export)
+        assertTrue("\"key_id\": \"k1\"" in export)
+        assertFalse(forBob in export)
+        assertTrue(forBob in services.keys.exportFiles(UUID.fromString(bob.account.id)).getValue("encryption-keys.json"))
     }
 }

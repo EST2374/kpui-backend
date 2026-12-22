@@ -5,6 +5,15 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Keys (B12), found by testing the first part: on PostgreSQL, two devices wrapping a key for
+  the same new device at once (what happens whenever a device is added), a device setting its
+  keys twice at once, and two rotations to one key id answered 500; each is now one statement
+  that inserts or does nothing. The routes that take envelopes accept what the contract allows
+  (2000 envelopes; the general 64 KiB limit on bodies cut them off at about 280 with 413).
+  The export holds the envelopes made for the account's devices and its recovery key, so that
+  the exported ciphertext can be opened with the recovery secret. `analyzePhoto` answers 422
+  `photos.unsupported` in an encrypted space before reading the blob. Contract 0.10.2 (a
+  description).
 - Photos: the analysis of a picture keeps its memory bounded. It reads the blob from its file
   instead of loading it (two 200-megapixel photos at once ran a 256 MB heap out of memory and
   answered 500), refuses progressive JPEGs above 36 megapixels (a file of 1.5 MB that claims

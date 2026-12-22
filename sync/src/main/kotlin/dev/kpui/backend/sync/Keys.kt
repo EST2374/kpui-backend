@@ -44,17 +44,18 @@ public class Keys(
     public suspend fun setDeviceKeys(principal: Principal, upload: DeviceKeysUpload): Pair<DeviceKeysView, Boolean> = db.write { connection ->
         checkKeys(listOf("encryption_key" to upload.encryptionKey, "signing_key" to upload.signingKey))
         val session = principal.sessionId.toString()
-        deviceKeys(connection, session)?.let { existing ->
-            if (existing.encryptionKey == upload.encryptionKey && existing.signingKey == upload.signingKey) return@write existing to false
+        // Insert or nothing, then look: two requests of one device at once must not both insert.
+        val created = connection.update(
+            "INSERT INTO device_keys (session_id, account_id, encryption_key, signing_key, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id) DO NOTHING",
+            session, principal.accountId.toString(), upload.encryptionKey, upload.signingKey, clock.millis(),
+        ) == 1
+        val stored = deviceKeys(connection, session)!!
+        if (stored.encryptionKey != upload.encryptionKey || stored.signingKey != upload.signingKey) {
             throw ProblemException(
                 Problem(title = "Keys set", status = 409, code = KeyCodes.DEVICE_KEYS_SET, detail = "A device sets its keys once; sign in again as a new device for new keys."),
             )
         }
-        connection.update(
-            "INSERT INTO device_keys (session_id, account_id, encryption_key, signing_key, created_at) VALUES (?, ?, ?, ?, ?)",
-            session, principal.accountId.toString(), upload.encryptionKey, upload.signingKey, clock.millis(),
-        )
-        deviceKeys(connection, session)!! to true
+        stored to created
     }
 
     /** The keys of [principal]'s device. */
@@ -72,8 +73,12 @@ public class Keys(
         val existing = connection.queryOne("SELECT public_key FROM recovery_keys WHERE account_id = ?", account) { it.getString(1) }
         if (existing != upload.publicKey) {
             connection.update("DELETE FROM key_envelopes WHERE recipient_kind = ? AND recipient_id = ?", RECOVERY, account)
-            connection.update("DELETE FROM recovery_keys WHERE account_id = ?", account)
-            connection.update("INSERT INTO recovery_keys (account_id, public_key, created_at) VALUES (?, ?, ?)", account, upload.publicKey, clock.millis())
+            // One statement, so that two devices setting a key at once leave one of the two.
+            connection.update(
+                """INSERT INTO recovery_keys (account_id, public_key, created_at) VALUES (?, ?, ?)
+                   ON CONFLICT (account_id) DO UPDATE SET public_key = excluded.public_key, created_at = excluded.created_at""",
+                account, upload.publicKey, clock.millis(),
+            )
         }
         recoveryKey(connection, account)!!
     }
@@ -110,12 +115,15 @@ public class Keys(
                 errors += FieldError("envelopes", "must include one for this device")
             }
             if (errors.isNotEmpty()) throw invalid(errors)
-            val exists = connection.queryOne("SELECT 1 FROM space_keys WHERE space_id = ? AND key_id = ?", spaceId, request.keyId) { true } ?: false
-            if (exists) throw ProblemException(Problem(title = "Key exists", status = 409, code = KeyCodes.KEY_EXISTS, detail = "The space has a key of this id; make a new id."))
             val recipients = recipients(connection, spaceId)
             checkEnvelopes(request.envelopes, recipients.map { it.recipient to it.recipientId }.toSet())
             val now = clock.millis()
-            connection.update("INSERT INTO space_keys (space_id, key_id, created_at, created_by_device) VALUES (?, ?, ?, ?)", spaceId, request.keyId, now, self)
+            // Insert or nothing: of two requests with one id at once, the second hears that the key exists.
+            val made = connection.update(
+                "INSERT INTO space_keys (space_id, key_id, created_at, created_by_device) VALUES (?, ?, ?, ?) ON CONFLICT (space_id, key_id) DO NOTHING",
+                spaceId, request.keyId, now, self,
+            ) == 1
+            if (!made) throw ProblemException(Problem(title = "Key exists", status = 409, code = KeyCodes.KEY_EXISTS, detail = "The space has a key of this id; make a new id."))
             insert(connection, spaceId, request.keyId, request.envelopes, self, now)
             connection.update("UPDATE spaces SET key_id = ? WHERE id = ?", request.keyId, spaceId)
             // Recipients that are gone keep nothing: they lost access with the old key's rotation.
@@ -145,13 +153,9 @@ public class Keys(
             throw ProblemException(Problem(title = "Key not held", status = 403, code = SyncCodes.NO_ACCESS, detail = "Only a device that holds the key wraps it for others."))
         }
         checkEnvelopes(upload.envelopes, recipients(connection, spaceId).map { it.recipient to it.recipientId }.toSet())
-        val existing = connection.queryList(
-            "SELECT recipient_kind, recipient_id FROM key_envelopes WHERE space_id = ? AND key_id = ?",
-            spaceId, keyId,
-        ) { it.getString(1) to it.getString(2) }.toSet()
-        val fresh = upload.envelopes.filter { (it.recipient to it.recipientId) !in existing }
-        insert(connection, spaceId, keyId, fresh, self, clock.millis())
-        EnvelopesAdded(fresh.size)
+        // Every device that holds the key hears of a new recipient at the same moment and wraps for
+        // it; the first envelope stays, and the others are told that they added nothing.
+        EnvelopesAdded(insert(connection, spaceId, keyId, upload.envelopes, self, clock.millis()))
     }
 
     /** The envelopes of [spaceId] that [principal]'s device can open: its own and its account's recovery key's. */
@@ -162,29 +166,34 @@ public class Keys(
                 """SELECT * FROM key_envelopes WHERE space_id = ? AND ((recipient_kind = ? AND recipient_id = ?) OR (recipient_kind = ? AND recipient_id = ?))
                    ORDER BY created_at, key_id, recipient_kind""",
                 spaceId, DEVICE, principal.sessionId.toString(), RECOVERY, principal.accountId.toString(),
-            ) { row ->
-                EnvelopeView(
-                    keyId = row.getString("key_id"),
-                    recipient = row.getString("recipient_kind"),
-                    recipientId = row.getString("recipient_id"),
-                    wrapped = row.getString("wrapped"),
-                    byDeviceId = row.getString("by_device"),
-                    createdAt = iso(row.getLong("created_at")),
-                )
-            },
+            ) { envelopeRow(it) },
         )
+    }
+
+    /** Whether [spaceId] is end-to-end encrypted: it has a key, and the server reads no content there. */
+    public suspend fun isEncrypted(spaceId: String): Boolean = db.read { connection ->
+        connection.queryOne("SELECT key_id FROM spaces WHERE id = ?", spaceId) { it.getString(1) } != null
     }
 
     // ---- export and retention ----
 
     override suspend fun exportFiles(accountId: UUID): Map<String, String> {
+        val account = accountId.toString()
         val export = db.read { connection ->
             val devices = connection.queryList(
-                "SELECT * FROM device_keys WHERE account_id = ? ORDER BY session_id", accountId.toString(),
+                "SELECT * FROM device_keys WHERE account_id = ? ORDER BY session_id", account,
             ) { deviceRow(it) }
-            KeysExport(devices, recoveryKey(connection, accountId.toString()))
+            // What was wrapped for the account: with the recovery secret (or a device's key), the
+            // ciphertext of its spaces in the same export can be opened without the server.
+            val envelopes = connection.queryList(
+                """SELECT * FROM key_envelopes WHERE (recipient_kind = ? AND recipient_id = ?)
+                   OR (recipient_kind = ? AND recipient_id IN (SELECT session_id FROM device_keys WHERE account_id = ?))
+                   ORDER BY space_id, created_at, key_id, recipient_kind, recipient_id""",
+                RECOVERY, account, DEVICE, account,
+            ) { ExportedEnvelope(it.getString("space_id"), envelopeRow(it)) }
+            KeysExport(devices, recoveryKey(connection, account), envelopes)
         }
-        if (export.devices.isEmpty() && export.recoveryKey == null) return emptyMap()
+        if (export.devices.isEmpty() && export.recoveryKey == null && export.envelopes.isEmpty()) return emptyMap()
         return mapOf("encryption-keys.json" to exportJson.encodeToString(KeysExport.serializer(), export))
     }
 
@@ -265,14 +274,15 @@ public class Keys(
         }
     }
 
-    private fun insert(connection: Connection, spaceId: String, keyId: String, envelopes: List<EnvelopeUpload>, byDevice: String, now: Long) {
-        for (envelope in envelopes) {
+    /** Stores [envelopes] for recipients that have none of [keyId] yet; returns how many were new. */
+    private fun insert(connection: Connection, spaceId: String, keyId: String, envelopes: List<EnvelopeUpload>, byDevice: String, now: Long): Int =
+        envelopes.sumOf { envelope ->
             connection.update(
-                "INSERT INTO key_envelopes (space_id, key_id, recipient_kind, recipient_id, wrapped, by_device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                """INSERT INTO key_envelopes (space_id, key_id, recipient_kind, recipient_id, wrapped, by_device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (space_id, key_id, recipient_kind, recipient_id) DO NOTHING""",
                 spaceId, keyId, envelope.recipient, envelope.recipientId, envelope.wrapped, byDevice, now,
             )
         }
-    }
 
     /** The role of [principal]'s account in [spaceId]; a space it is not in is not found. */
     private fun role(connection: Connection, principal: Principal, spaceId: String): String =
@@ -293,6 +303,15 @@ public class Keys(
         createdAt = iso(row.getLong("created_at")),
     )
 
+    private fun envelopeRow(row: java.sql.ResultSet) = EnvelopeView(
+        keyId = row.getString("key_id"),
+        recipient = row.getString("recipient_kind"),
+        recipientId = row.getString("recipient_id"),
+        wrapped = row.getString("wrapped"),
+        byDeviceId = row.getString("by_device"),
+        createdAt = iso(row.getLong("created_at")),
+    )
+
     private fun recoveryKey(connection: Connection, accountId: String): RecoveryKeyView? =
         connection.queryOne("SELECT public_key, created_at FROM recovery_keys WHERE account_id = ?", accountId) { RecoveryKeyView(it.getString(1), iso(it.getLong(2))) }
 
@@ -308,9 +327,13 @@ public class Keys(
 
     private fun iso(millis: Long) = Instant.ofEpochMilli(millis).toString()
 
-    /** What the export holds of encryption: public keys only. */
+    /** What the export holds of encryption: public keys, and the space keys wrapped for the account. */
     @Serializable
-    private data class KeysExport(val devices: List<DeviceKeysView>, val recoveryKey: RecoveryKeyView? = null)
+    private data class KeysExport(val devices: List<DeviceKeysView>, val recoveryKey: RecoveryKeyView? = null, val envelopes: List<ExportedEnvelope> = emptyList())
+
+    /** An envelope with the space it belongs to. */
+    @Serializable
+    private data class ExportedEnvelope(val spaceId: String, val envelope: EnvelopeView)
 
     public companion object {
         /** An envelope's recipient: a device, by its id. */

@@ -17,6 +17,11 @@ import java.nio.file.Path
 import dev.kpui.backend.sync.install
 import dev.kpui.backend.sync.takesEnvelopes
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.feedback.FEEDBACK_PATH
+import dev.kpui.backend.feedback.Feedback
+import dev.kpui.backend.feedback.FeedbackConfig
+import dev.kpui.backend.feedback.IssueTracker
+import dev.kpui.backend.feedback.install
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.oidc.Oidc
@@ -85,6 +90,10 @@ public class Services(
     photosConfig: PhotosConfig = PhotosConfig(),
     /** The OpenID Connect provider's issuer and clients, or null to leave it off. */
     oidcConfig: OidcConfig? = null,
+    /** Where the apps' feedback becomes issues, or null to take none. */
+    feedbackConfig: FeedbackConfig? = null,
+    /** The issue tracker of feedback; null: GitHub as [feedbackConfig] says. Tests pass a fake. */
+    issueTracker: IssueTracker? = null,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -110,11 +119,14 @@ public class Services(
     /** Signing in to other servers of the installation with the accounts here (B15). */
     public val oidc: Oidc = Oidc(db, auth, clock, oidcConfig)
 
+    /** Feedback from the apps, passed on as issues. */
+    public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
+
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc))
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, feedback))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc))
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc, feedback))
 }
 
 /**
@@ -158,6 +170,7 @@ public fun Application.kpuiModule(services: Services) {
                 path == "/api/v1/sync/push" -> PUSH_BODY_LIMIT
                 path.startsWith(UPLOADS_PATH) -> UPLOAD_CHUNK_LIMIT
                 takesEnvelopes(path) -> KEYS_BODY_LIMIT
+                path == FEEDBACK_PATH -> Feedback.BODY_LIMIT
                 else -> DEFAULT_BODY_LIMIT
             }
         }
@@ -175,5 +188,6 @@ public fun Application.kpuiModule(services: Services) {
         services.privacy.install(this, services.auth, services.clock)
         services.push.install(this, services.auth, services.clock)
         services.oidc.install(this, services.auth)
+        services.feedback.install(this, services.trustForwardedHeaders)
     }
 }

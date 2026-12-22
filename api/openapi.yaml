@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.12.0
+  version: 0.13.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -46,6 +46,13 @@ tags:
       them to the platform (Android's Credential Manager, a browser's
       `PublicKeyCredential.parseCreationOptionsFromJSON`) and back as they are. Passkeys are
       discoverable and verify the user, so signing in needs no username and no TOTP code.
+  - name: feedback
+    description: |
+      Feedback from the apps for people without a GitHub account (kpui's
+      `docs/USER-FEEDBACK.md`): a report becomes an issue in the project's repository, made
+      with a token only this server has. Only the project's own server runs this; elsewhere the
+      route answers 404, and the apps send their reports by e-mail. The route needs no sign-in
+      and is open to pages of other origins, since the apps also run in a browser.
   - name: oidc
     description: |
       This server as an OpenID Connect provider (B15), so that other servers of the same
@@ -2075,6 +2082,65 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/feedback:
+    post:
+      operationId: sendFeedback
+      tags: [feedback]
+      summary: Send a report from an app's feedback form.
+      description: |
+        The report becomes an issue titled `[app] Wish|Bug|Feedback: first line of the text`
+        (the line cut at 60 characters), with the text, the app and, if sent, kpui's version and
+        the platform, and the labels `feedback` and `enhancement`, `bug` or `question`. `@` is
+        written so that nobody is mentioned. `contact` stays out of the issue: the server keeps
+        it beside the issue's number for the maintainer, for 90 days.
+
+        Any 2xx means taken. One client address may send 5 reports an hour, all together 60
+        (429 with `Retry-After`); when the issue tracker does not take the report it is 502
+        `feedback.tracker_failed`. In both cases nothing was kept, and the app offers its other
+        ways (e-mail). Unknown fields are ignored.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FeedbackReport"
+      responses:
+        "201":
+          description: The issue the report became.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackReceipt"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+    options:
+      operationId: allowFeedbackFromPages
+      tags: [feedback]
+      summary: The preflight of a browser before a page of another origin sends a report (CORS).
+      security: []
+      responses:
+        "204":
+          description: |
+            Any origin may `POST` with a `Content-Type` header; nothing here goes by cookies.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
   /api/v1/push/config:
     get:
       operationId: getPushConfig
@@ -2304,6 +2370,48 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    FeedbackReport:
+      type: object
+      required: [app, kind, text]
+      properties:
+        app:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The app's name as the form's title has it.
+        kind:
+          type: string
+          enum: [wish, bug, other]
+        text:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: What the sender wrote; trimmed by the server.
+        kpui:
+          type: string
+          maxLength: 64
+          description: kpui's version, when the sender left the tick on.
+        platform:
+          type: string
+          maxLength: 200
+          description: The platform, when the sender left the tick on.
+        contact:
+          type: string
+          maxLength: 200
+          description: |
+            Where the sender wants an answer, whatever they typed. Never published.
+    FeedbackReceipt:
+      type: object
+      required: [issue, url]
+      properties:
+        issue:
+          type: integer
+          format: int64
+          description: The issue's number in the repository.
+        url:
+          type: string
+          format: uri
+          description: The issue's page.
     OidcDiscovery:
       type: object
       description: OpenID Provider Metadata (OpenID Connect Discovery 1.0, 3), in its own field names.
@@ -2481,7 +2589,7 @@ components:
             `push.delivery_failed`, `photos.unsupported`, `photos.too_large`,
             `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
             `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`,
-            `keys.signature_invalid`, `keys.recovery_key_missing`.
+            `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`.
           examples: [auth.invalid_credentials]
         errors:
           type: array

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.11.0
+  version: 0.12.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -46,6 +46,27 @@ tags:
       them to the platform (Android's Credential Manager, a browser's
       `PublicKeyCredential.parseCreationOptionsFromJSON`) and back as they are. Passkeys are
       discoverable and verify the user, so signing in needs no username and no TOTP code.
+  - name: oidc
+    description: |
+      This server as an OpenID Connect provider (B15), so that other servers of the same
+      installation, first the Matrix homeserver, sign people in with the accounts here and one
+      account is all a person has. Off until the operator sets the server's address
+      (`kpui.oidc.issuer`) and a client; these routes then answer 404.
+
+      Authorization code flow only (OpenID Connect Core 1.0, 3.1), for clients the operator
+      configured, with PKCE (`S256`) when the client sends a challenge. These are OpenID
+      Connect's routes, not this API's: their paths are outside `/api/v1`, the token endpoint
+      takes a form, and the token and userinfo endpoints answer errors as OAuth 2.0 writes
+      them (`OAuthError`), not as problems.
+
+      There is no sign-in page. The person proves who they are with the device they are signed
+      in on: where a browser would be sent to the authorization endpoint, the app calls it with
+      its access token (`authorizeOidc`) and requests the address it gets back. With the Matrix
+      homeserver: the app asks the homeserver for `/_matrix/client/v3/login/sso/redirect`, gets
+      a redirect to `authorizeOidc`, calls that with its token, requests the address of the
+      answer at the homeserver with the homeserver's cookie, and receives the `loginToken` of
+      Matrix's `m.login.token`. A relying party learns the account's id (`sub`), username
+      (`preferred_username`) and display name (`name`), and nothing else.
   - name: account
     description: The signed-in account, its export and its erasure.
   - name: devices
@@ -208,6 +229,210 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AssetLinks"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/openid-configuration:
+    get:
+      operationId: getOidcDiscovery
+      tags: [oidc]
+      summary: The OpenID Connect provider's metadata (OpenID Connect Discovery 1.0).
+      description: |
+        Where the endpoints are and what they support. A relying party reads it once from
+        `<issuer>/.well-known/openid-configuration`. 404 while the provider is off.
+      security: []
+      responses:
+        "200":
+          description: The metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcDiscovery"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/jwks:
+    get:
+      operationId: getOidcKeys
+      tags: [oidc]
+      summary: The public keys that ID tokens are signed with (RFC 7517).
+      description: |
+        The server makes its signing key (RSA, 3072 bits, `RS256`) at first use and a new one
+        every 90 days; a key stays listed for a day after its successor was made, longer than
+        any token it signed is good. A relying party picks the key by the token's `kid` and
+        reads the set again when it meets one it does not know.
+      security: []
+      responses:
+        "200":
+          description: The key set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonWebKeySet"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/authorize:
+    get:
+      operationId: authorizeOidc
+      tags: [oidc]
+      summary: Sign the calling device's person in at a relying party.
+      description: |
+        The authorization endpoint (OpenID Connect Core, 3.1.2), called by the app in place of
+        a browser, with the device's access token; an API token is 403. Where a browser would
+        be redirected, the answer names the address: the client's `redirect_uri` with `code`,
+        `state` and `iss` (RFC 9207), which the app then requests itself, without its access
+        token. It is 200 and not a redirect so that no HTTP client follows it by itself and
+        carries the token along. A request the server refuses is answered the same way, the
+        address then carrying `error` and `error_description` (`unsupported_response_type`,
+        `invalid_scope`, `invalid_request`, `temporarily_unavailable`), except when `client_id`
+        or `redirect_uri` is not as configured: that is 400, and no address the server does
+        not know is named. The code is good once, for a minute, and only for the client it was
+        made for.
+      parameters:
+        - name: response_type
+          in: query
+          description: "`code`."
+          schema:
+            type: string
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          description: One of the client's configured addresses, exactly.
+          schema:
+            type: string
+        - name: scope
+          in: query
+          description: Space-separated; must contain `openid`. `profile` is known and adds nothing.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: Returned as it is; at most 1024 characters.
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          description: Put into the ID token; at most 1024 characters.
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          description: PKCE (RFC 7636); with it, the token endpoint asks for the verifier.
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          description: "`S256`, the only method."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Where the client takes the answer, with a code or an error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcRedirect"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /oidc/token:
+    post:
+      operationId: redeemOidcCode
+      tags: [oidc]
+      summary: Redeem an authorization code for an ID token (the relying party calls this).
+      description: |
+        The token endpoint (RFC 6749, 4.1.3). The client proves itself with its secret, in
+        `Authorization: Basic` (`client_secret_basic`) or in the form (`client_secret_post`),
+        and with `code_verifier` if the request had a challenge. The ID token is good for five
+        minutes, as is the access token, which opens only `getOidcUserinfo`. No refresh token:
+        the relying party keeps its own session. A code is good once; a second attempt is
+        refused and takes back the access token of the first. The code of a device that was
+        signed out since is refused.
+      security:
+        - oidcClient: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, code, redirect_uri]
+              properties:
+                grant_type:
+                  type: string
+                  description: "`authorization_code`."
+                code:
+                  type: string
+                redirect_uri:
+                  type: string
+                  description: The one of the authorization request.
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+                code_verifier:
+                  type: string
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcTokens"
+        "400":
+          $ref: "#/components/responses/OAuthError"
+        "401":
+          $ref: "#/components/responses/OAuthError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/userinfo:
+    get:
+      operationId: getOidcUserinfo
+      tags: [oidc]
+      summary: The claims about the person an access token of the token endpoint stands for.
+      description: |
+        The userinfo endpoint (OpenID Connect Core, 5.3): the same claims as the ID token's.
+        401 with `invalid_token` once the token is over, the device was signed out or the
+        account is gone.
+      security:
+        - oidcAccessToken: []
+      responses:
+        "200":
+          description: The claims.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcUserinfo"
+        "401":
+          $ref: "#/components/responses/OAuthError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: postOidcUserinfo
+      tags: [oidc]
+      summary: The same as `getOidcUserinfo`; OpenID Connect asks for both methods.
+      security:
+        - oidcAccessToken: []
+      responses:
+        "200":
+          description: The claims.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcUserinfo"
+        "401":
+          $ref: "#/components/responses/OAuthError"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -1968,6 +2193,16 @@ components:
       description: |
         An opaque access token from login, register, refresh or a device link, or an API token
         (`kpui_pat_...`) with its scopes.
+    oidcClient:
+      type: http
+      scheme: basic
+      description: |
+        An OpenID Connect client's id and secret, each form-encoded (RFC 6749, 2.3.1). The
+        token endpoint also takes them in the form.
+    oidcAccessToken:
+      type: http
+      scheme: bearer
+      description: An access token of the OpenID Connect token endpoint (`kpo_...`); the API takes none.
 
   parameters:
     SpaceId:
@@ -2051,6 +2286,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    OAuthError:
+      description: An error of an OAuth 2.0 endpoint (RFC 6749, 5.2; RFC 6750, 3).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/OAuthError"
     TooManyRequests:
       description: Rate limit reached; retry after the `Retry-After` header's seconds.
       headers:
@@ -2063,6 +2304,121 @@ components:
             $ref: "#/components/schemas/Problem"
 
   schemas:
+    OidcDiscovery:
+      type: object
+      description: OpenID Provider Metadata (OpenID Connect Discovery 1.0, 3), in its own field names.
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - userinfo_endpoint
+        - jwks_uri
+        - response_types_supported
+        - subject_types_supported
+        - id_token_signing_alg_values_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        userinfo_endpoint:
+          type: string
+          format: uri
+        jwks_uri:
+          type: string
+          format: uri
+        response_types_supported:
+          type: array
+          items:
+            type: string
+        subject_types_supported:
+          type: array
+          items:
+            type: string
+        id_token_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+      additionalProperties: true
+    JsonWebKeySet:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            description: An RSA public key as a JSON Web Key (RFC 7517).
+            required: [kty, kid, n, e]
+            properties:
+              kty:
+                type: string
+              use:
+                type: string
+              alg:
+                type: string
+              kid:
+                type: string
+              n:
+                type: string
+              e:
+                type: string
+    OidcRedirect:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          format: uri
+          description: The address to request next, as a browser would after a redirect.
+    OidcTokens:
+      type: object
+      required: [access_token, token_type, expires_in, id_token, scope]
+      properties:
+        access_token:
+          type: string
+          description: Opens `getOidcUserinfo` and nothing else.
+        token_type:
+          type: string
+          description: "`Bearer`."
+        expires_in:
+          type: integer
+          description: Seconds both tokens are good for.
+        id_token:
+          type: string
+          description: |
+            A JWT signed with `RS256` (a key of `getOidcKeys`, named by `kid`), with the claims
+            `iss`, `sub` (the account's id), `aud` (the client's id), `iat`, `exp`, `nonce` if
+            the request had one, `preferred_username` and `name`.
+        scope:
+          type: string
+          description: The scopes granted, space-separated.
+    OidcUserinfo:
+      type: object
+      required: [sub, preferred_username, name]
+      properties:
+        sub:
+          $ref: "#/components/schemas/Id"
+        preferred_username:
+          type: string
+        name:
+          type: string
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: |
+            `invalid_client` (401), `invalid_grant`, `invalid_request`,
+            `unsupported_grant_type` (400), or `invalid_token` (401, userinfo).
+        error_description:
+          type: string
     Id:
       type: string
       format: uuid

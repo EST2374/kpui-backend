@@ -102,6 +102,28 @@ class ServerConfigTest {
     }
 
     @Test
+    fun theOidcProviderIsOffUntilTheServerKnowsItsAddress() {
+        assertEquals(null, ServerConfig.load(CommandLine(), environment = emptyMap()).oidc)
+        val secret = file("a-secret-of-the-homeserver-0123456789\n")
+        val environment = mapOf(
+            "KPUI_OIDC_ISSUER" to "https://kpui.example.org",
+            "KPUI_OIDC_CLIENT_ID" to "matrix",
+            "KPUI_OIDC_CLIENT_SECRET_FILE" to secret.path,
+            "KPUI_OIDC_REDIRECT_URIS" to "https://matrix.example.org/_tuwunel/sso/callback/matrix, http://localhost:8008/cb",
+        )
+        val oidc = ServerConfig.load(CommandLine(), environment = environment).oidc!!
+        assertEquals("https://kpui.example.org", oidc.issuer)
+        val client = oidc.clients.single()
+        assertEquals("matrix", client.id)
+        assertEquals("a-secret-of-the-homeserver-0123456789", client.secret)
+        assertEquals(setOf("https://matrix.example.org/_tuwunel/sso/callback/matrix", "http://localhost:8008/cb"), client.redirectUris)
+        // An issuer without a complete client is a mistake, not a provider nobody can use.
+        assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_CLIENT_ID") }
+        assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_CLIENT_SECRET_FILE") }
+        assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_REDIRECT_URIS") }
+    }
+
+    @Test
     fun aPasswordCanComeFromAFile() {
         val secret = file("s3cret\n")
         val config = ServerConfig.load(CommandLine(), environment = mapOf("KPUI_DB_PASSWORD_FILE" to secret.path))

@@ -19,6 +19,9 @@ import dev.kpui.backend.sync.takesEnvelopes
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.oidc.Oidc
+import dev.kpui.backend.oidc.OidcConfig
+import dev.kpui.backend.oidc.install
 import dev.kpui.backend.photos.PhotoAnalyzer
 import dev.kpui.backend.photos.PhotosCollections
 import dev.kpui.backend.photos.PhotosConfig
@@ -80,6 +83,8 @@ public class Services(
     passkeys: PasskeysConfig? = null,
     /** What the server decodes as a picture, and how many at once. */
     photosConfig: PhotosConfig = PhotosConfig(),
+    /** The OpenID Connect provider's issuer and clients, or null to leave it off. */
+    oidcConfig: OidcConfig? = null,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -102,11 +107,14 @@ public class Services(
     /** Push messages to devices without an open events stream; `main` starts its sending. */
     public val push: Push = Push(db, sync, clock, pushConfig)
 
+    /** Signing in to other servers of the installation with the accounts here (B15). */
+    public val oidc: Oidc = Oidc(db, auth, clock, oidcConfig)
+
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys))
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys))
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc))
 }
 
 /**
@@ -166,5 +174,6 @@ public fun Application.kpuiModule(services: Services) {
         services.photos.install(this, services.auth)
         services.privacy.install(this, services.auth, services.clock)
         services.push.install(this, services.auth, services.clock)
+        services.oidc.install(this, services.auth)
     }
 }

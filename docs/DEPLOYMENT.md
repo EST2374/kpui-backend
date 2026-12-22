@@ -134,6 +134,26 @@ later makes every passkey made before useless (passwords keep working).
 A phone without a passkey provider (no Google services and no other password manager that
 holds passkeys) cannot use them; the password stays.
 
+## One account for other servers (OpenID Connect)
+
+The Matrix homeserver for chat (roadmap B15) signs people in with the accounts of this server,
+which is its OpenID Connect provider. The provider is off until you set:
+
+- `KPUI_OIDC_ISSUER`: the address the apps and the homeserver reach this server at, such as
+  `https://kpui.example.org` (no path, no trailing slash). The homeserver reads
+  `<issuer>/.well-known/openid-configuration`, so your proxy must pass that path and `/oidc/`
+  through.
+- `KPUI_OIDC_CLIENT_ID` and `KPUI_OIDC_CLIENT_SECRET` (or `KPUI_OIDC_CLIENT_SECRET_FILE`): the
+  homeserver's name here and the secret both sides share, 32 characters or more
+  (`openssl rand -base64 32`).
+- `KPUI_OIDC_REDIRECT_URIS`: where the homeserver takes the answer of a sign-in,
+  comma-separated; for Tuwunel `https://matrix.example.org/_tuwunel/sso/callback/<client id>`.
+
+The homeserver learns an account's id, username and display name. People sign in from kpui's
+apps on a device that is signed in here; there is no sign-in page for a browser, so Matrix
+apps of others cannot use these accounts. The Compose profile that runs the homeserver follows
+with the next part of B15.
+
 ## Push to phones in the background
 
 An app in the foreground listens on its events stream; in the background an Android phone

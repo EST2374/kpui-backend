@@ -16,7 +16,8 @@ and invitations, files and folders over blobs, photos and albums with thumbnails
 and passkeys. B12 (end-to-end encryption) has its server part: device and
 recovery keys, space keys wrapped per recipient, encrypted-only spaces, rotation when a holder
 is gone, and device verification (signatures over keys); what is left of it is on the devices
-(kpui). Next are B4 (the first slice, in
+(kpui). B15 (chat on Matrix) has its first part, the OpenID Connect provider; the homeserver's
+Compose profile and its test are next. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
@@ -62,6 +63,7 @@ notes/             the notes and tasks collections: schemas, validation, limits 
 privacy/           export, erasure, retention jobs                                           (B5)
 blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)
 push/              UnifiedPush endpoints and content-free Web Push messages                  (B10)
+oidc/              the OpenID Connect provider the Matrix homeserver signs people in through (B15)
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
 pim/                                                                                        (phase 3)

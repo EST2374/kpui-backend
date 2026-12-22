@@ -8,6 +8,8 @@ import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.db.DatabaseConfig
+import dev.kpui.backend.oidc.OidcClient
+import dev.kpui.backend.oidc.OidcConfig
 import dev.kpui.backend.privacy.RetentionConfig
 import dev.kpui.backend.push.PushConfig
 import java.io.File
@@ -51,7 +53,10 @@ KPUI_S3_ACCESS_KEY, KPUI_S3_SECRET_KEY (or KPUI_S3_SECRET_KEY_FILE), KPUI_S3_PRE
 KPUI_S3_PATH_STYLE, KPUI_PUSH_ALLOWED_HOSTS (comma-separated), KPUI_PUSH_MIN_INTERVAL,
 KPUI_PUSH_CONTACT, KPUI_PASSKEYS_RP_ID (the domain; empty: passkeys off), KPUI_PASSKEYS_RP_NAME,
 KPUI_PASSKEYS_ORIGINS and KPUI_PASSKEYS_ANDROID_APPS (comma-separated), KPUI_PHOTOS_MAX_SIZE,
-KPUI_PHOTOS_MAX_PIXELS, KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS and KPUI_PHOTOS_CONCURRENT."""
+KPUI_PHOTOS_MAX_PIXELS, KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS and KPUI_PHOTOS_CONCURRENT,
+KPUI_OIDC_ISSUER (this server's address; empty: no OpenID Connect provider),
+KPUI_OIDC_CLIENT_ID, KPUI_OIDC_CLIENT_SECRET (or KPUI_OIDC_CLIENT_SECRET_FILE) and
+KPUI_OIDC_REDIRECT_URIS (comma-separated)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -103,6 +108,8 @@ public data class ServerConfig(
     val passkeys: PasskeysConfig? = null,
     /** What the server decodes as a picture, and how many at once. */
     val photos: PhotosConfig = PhotosConfig(),
+    /** The OpenID Connect provider, or null while the server's address is not set and it is off. */
+    val oidc: OidcConfig? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -140,6 +147,10 @@ public data class ServerConfig(
             "KPUI_PHOTOS_MAX_PIXELS" to "kpui.photos.max-pixels",
             "KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS" to "kpui.photos.max-progressive-pixels",
             "KPUI_PHOTOS_CONCURRENT" to "kpui.photos.concurrent",
+            "KPUI_OIDC_ISSUER" to "kpui.oidc.issuer",
+            "KPUI_OIDC_CLIENT_ID" to "kpui.oidc.client-id",
+            "KPUI_OIDC_CLIENT_SECRET" to "kpui.oidc.client-secret",
+            "KPUI_OIDC_REDIRECT_URIS" to "kpui.oidc.redirect-uris",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -156,6 +167,7 @@ public data class ServerConfig(
                 // A secret in a file keeps it out of `docker inspect` and the process list.
                 environment["KPUI_DB_PASSWORD_FILE"]?.let { put("kpui.db.password", File(it).readText().trimEnd('\n', '\r')) }
                 environment["KPUI_S3_SECRET_KEY_FILE"]?.let { put("kpui.blobs.s3.secret-key", File(it).readText().trimEnd('\n', '\r')) }
+                environment["KPUI_OIDC_CLIENT_SECRET_FILE"]?.let { put("kpui.oidc.client-secret", File(it).readText().trimEnd('\n', '\r')) }
             }
             val config = ConfigFactory.parseMap(overrides)
                 .withFallback(file).withFallback(dev).withFallback(defaults)
@@ -215,7 +227,17 @@ public data class ServerConfig(
                     maxProgressivePixels = config.getLong("photos.max-progressive-pixels"),
                     concurrent = config.getInt("photos.concurrent").also { require(it >= 1) { "kpui.photos.concurrent is at least 1" } },
                 ),
+                oidc = oidc(config),
             )
+        }
+
+        /** The OpenID Connect provider: off without an issuer; with one, its client must be complete. */
+        private fun oidc(config: Config): OidcConfig? {
+            val issuer = config.getString("oidc.issuer").trim().ifEmpty { return null }
+            val id = config.getString("oidc.client-id").trim()
+            require(id.isNotEmpty()) { "kpui.oidc.client-id is needed with kpui.oidc.issuer" }
+            val redirectUris = config.getString("oidc.redirect-uris").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            return OidcConfig(issuer, listOf(OidcClient(id, config.getString("oidc.client-secret"), redirectUris)))
         }
 
         /**

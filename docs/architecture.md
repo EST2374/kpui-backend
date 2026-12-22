@@ -41,7 +41,7 @@ was chosen deliberately; it is the first thing to revisit if the server must run
 ## Modules
 
 ```
-server ──► notes, files, photos, pim, push, privacy   (feature modules: never depend on each other)
+server ──► notes, files, photos, pim, push, oidc, privacy   (feature modules: never depend on each other)
              └──► blobs ──► sync ──► auth ──► db, core
 ```
 
@@ -437,6 +437,36 @@ homeserver beside itself with federation off, is that homeserver's OpenID Connec
 (one account for notes, files and chat), and gives it the same push path (ntfy as the Matrix
 push gateway). Messages in encrypted rooms are ciphertext on the homeserver; the kpui app
 encrypts with Trixnity. The sync engine is not used for chat: Matrix has its own.
+
+### One account (the OpenID Connect provider, B15)
+
+`oidc/` makes this server an OpenID Connect provider for servers of the same installation
+that the operator configured as clients (one for now: the homeserver). It is off until the
+server knows its own address (`kpui.oidc.issuer`).
+
+- **Authorization code flow only**, with PKCE (`S256`) when the client sends a challenge,
+  discovery (`/.well-known/openid-configuration`) and a key set (`/oidc/jwks`). The token and
+  userinfo endpoints speak OAuth 2.0 (a form in, `{"error": ...}` out), since their caller
+  is the homeserver and not an app of ours.
+- **No sign-in page.** A person proves who they are with the device they are signed in on.
+  The app starts Matrix's SSO sign-in at the homeserver, is sent to `/oidc/authorize`, calls it
+  with its access token, and is told the address to request next (the homeserver's callback
+  with the code). That answer is 200 with the address and not a redirect, so that no HTTP
+  client follows it by itself and carries the device's token to the homeserver. A third-party
+  Matrix client, which would open a browser, cannot sign in this way; a page for it would be
+  a new surface (password entry in a browser, CSRF, clickjacking) and is left out until
+  someone needs it. API tokens cannot authorize: only a device stands for its person.
+- **What the client learns**: the account's id (`sub`), username and display name. The ID
+  token is an RS256 JWT, good for five minutes; the access token opens only the userinfo
+  endpoint, for the same five minutes; there is no refresh token, the homeserver keeps its own
+  session. A code is good once, for a minute, for the client and redirect URI it was made
+  for; using it twice takes back what the first use gave. Codes and access tokens are tied to
+  the device session that authorized them and die with it; they live in memory, so a restart
+  makes a sign-in under way start over.
+- **Keys.** The signing key (RSA, 3072 bits) is made at first use and replaced every 90 days;
+  the old one stays in the key set for a day. Keys are in the database (`oidc_keys`), private
+  half included, as the push key is: a restored backup is a server the homeserver still trusts.
+- The JDK does all of it (RSA, SHA-256, JSON through kotlinx.serialization); no new dependency.
 
 ## Operations
 

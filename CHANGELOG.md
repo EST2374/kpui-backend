@@ -5,6 +5,17 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B15, first part: this server as an OpenID Connect provider, so that the Matrix homeserver
+  signs people in with the accounts here. Authorization code flow with PKCE, discovery
+  (`/.well-known/openid-configuration`), a key set (`/oidc/jwks`), the token and userinfo
+  endpoints, ID tokens signed with RS256 by a key the server makes and replaces every 90
+  days. There is no sign-in page: the app calls `/oidc/authorize` with its device's access
+  token and is told where to go next. A client learns the account's id, username and display
+  name. Off until `kpui.oidc.issuer` and a client are set (`KPUI_OIDC_ISSUER`,
+  `KPUI_OIDC_CLIENT_ID`, `KPUI_OIDC_CLIENT_SECRET` or `..._FILE`, `KPUI_OIDC_REDIRECT_URIS`).
+  New module `oidc`, migration `V12__oidc_keys`, no new dependency. Contract 0.12.0: the
+  `oidc` tag with `getOidcDiscovery`, `getOidcKeys`, `authorizeOidc`, `redeemOidcCode`,
+  `getOidcUserinfo`, `postOidcUserinfo`.
 - B12, second part: device verification. A device that checked another recipient's public
   keys signs them, and the server keeps the signature (`POST /api/v1/keys/signatures`,
   `signKeys`); `getSpaceKeys` lists with each recipient the signatures of the space's other

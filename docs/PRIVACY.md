@@ -97,6 +97,8 @@ account is deleted.
 | Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
 | Passkey challenges (memory only) | a random challenge per ceremony, with the account when adding a passkey | five minutes, or until used; gone at restart |
+| OpenID Connect signing keys (`oidc_keys`) | the server's own keys for signing sign-ins at the homeserver; nothing about a person | 91 days each |
+| OpenID Connect sign-ins (memory only) | per sign-in at the homeserver: the device session that allowed it, a code and then an access token | a minute and five minutes; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
 Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads

@@ -5,6 +5,15 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Photos: the analysis of a picture keeps its memory bounded. It reads the blob from its file
+  instead of loading it (two 200-megapixel photos at once ran a 256 MB heap out of memory and
+  answered 500), refuses progressive JPEGs above 36 megapixels (a file of 1.5 MB that claims
+  250 megapixels made the decoder take 750 MB outside the heap) and TIFFs whose strips or tiles
+  decode to more than 64 MiB each (one large strip was an out-of-memory error), both with 413
+  `photos.too_large`, and reads only JPEG, PNG, GIF, BMP and TIFF (no longer WBMP, which
+  ImageIO guesses at). New settings `kpui.photos.max-size`, `max-pixels`,
+  `max-progressive-pixels` and `concurrent` (`KPUI_PHOTOS_*`), which were fixed in code before.
+  `Blobs.withFile`, `BlobStore.file`. Contract 0.10.1: `analyzePhoto` describes the limits.
 - B12, first part: the server's side of end-to-end encryption, which holds no secret. A device
   sets its X25519 and Ed25519 public keys once (`PUT /api/v1/devices/current/keys`); an
   account sets the public half of a recovery key (`PUT /api/v1/account/recovery-key`). A

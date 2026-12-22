@@ -26,6 +26,13 @@ public interface BlobStore {
     /** Opens [length] bytes of the blob from [offset]; throws [NoSuchFileException] if it is not stored. */
     public suspend fun open(spaceId: String, hash: String, offset: Long, length: Long): InputStream
 
+    /**
+     * The blob as a file of this machine, for work that seeks in it (decoding a picture), or null
+     * if the store keeps none: the caller then copies what [open] gives. The file is the store's
+     * own and must not be changed.
+     */
+    public suspend fun file(spaceId: String, hash: String): Path? = null
+
     /** Deletes the blob, if it is stored. */
     public suspend fun delete(spaceId: String, hash: String)
 
@@ -66,6 +73,8 @@ public class FileBlobStore(private val root: Path) : BlobStore {
         channel.position(offset)
         BoundedInputStream(Channels.newInputStream(channel), length)
     }
+
+    override suspend fun file(spaceId: String, hash: String): Path = pathOf(spaceId, hash)
 
     override suspend fun delete(spaceId: String, hash: String): Unit = withContext(Dispatchers.IO) {
         val path = pathOf(spaceId, hash)

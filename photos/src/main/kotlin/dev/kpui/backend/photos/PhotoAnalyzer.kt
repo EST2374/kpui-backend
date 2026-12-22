@@ -15,6 +15,8 @@ public data class PhotosConfig(
     val maxBytes: Long = 256L * 1024 * 1024,
     /** The most pixels a picture may have (width × height); 250 MP covers a stitched panorama. */
     val maxPixels: Long = 250_000_000,
+    /** The most pixels of a progressive JPEG, which is decoded as a whole ([PictureLimits.maxProgressivePixels]). */
+    val maxProgressivePixels: Long = 36_000_000,
     /** How many pictures are decoded at once; the rest wait, so memory stays bounded. */
     val concurrent: Int = 2,
 )
@@ -36,13 +38,13 @@ public class PhotoAnalyzer(private val blobs: Blobs, private val config: PhotosC
         blobs.requireWriter(principal, spaceId)
         val size = blobs.sizeOf(principal, spaceId, hash)
         if (size > config.maxBytes) throw tooLarge("The server reads pictures of at most ${config.maxBytes} bytes.")
+        val limits = PictureLimits(maxPixels = config.maxPixels, maxProgressivePixels = config.maxProgressivePixels)
         val picture = permits.withPermit {
-            withContext(Dispatchers.IO) {
-                val bytes = blobs.open(spaceId, hash, 0, size).use { it.readAllBytes() }
+            blobs.withFile(spaceId, hash, size) { file ->
                 try {
-                    Thumbnails.make(bytes, config.maxPixels)
+                    withContext(Dispatchers.IO) { Thumbnails.make(file, limits) }
                 } catch (e: PictureTooLargeException) {
-                    throw tooLarge("The picture has ${e.pixels} pixels; the server reads at most ${config.maxPixels}.")
+                    throw tooLarge(e.detail)
                 } catch (e: UnsupportedPictureException) {
                     throw ProblemException(
                         Problem(

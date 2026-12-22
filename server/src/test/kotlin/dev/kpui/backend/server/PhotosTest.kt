@@ -4,6 +4,8 @@ import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.NewApiToken
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
+import dev.kpui.backend.blobs.BlobStore
+import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.Upload
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
@@ -32,6 +34,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.serialization.encodeToString
 import java.io.ByteArrayInputStream
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -235,5 +239,38 @@ class PhotosTest {
         val manyBytes = analyze(phone.accessToken, space, upload(phone, noise))
         assertEquals(HttpStatusCode.PayloadTooLarge, manyBytes.status)
         assertEquals(HttpStatusCode.OK, analyze(phone.accessToken, space, upload(phone, TestPictures.jpeg(300, 200))).status)
+    }
+
+    @Test
+    fun aProgressiveJpegAboveItsOwnLimitIsRefused() = serverTest(photosConfig = PhotosConfig(maxProgressivePixels = 100_000)) {
+        val phone = signIn()
+        val space = phone.account.personalSpaceId
+        val refused = analyze(phone.accessToken, space, upload(phone, TestPictures.jpeg(400, 300, progressive = true)))
+        assertEquals(HttpStatusCode.PayloadTooLarge, refused.status)
+        val problem = refused.problem()
+        assertEquals(PhotoCodes.TOO_LARGE, problem.code)
+        assertTrue("progressive" in problem.detail.orEmpty(), problem.detail)
+        assertEquals(HttpStatusCode.OK, analyze(phone.accessToken, space, upload(phone, TestPictures.jpeg(400, 300))).status, "line by line it is read")
+        assertEquals(HttpStatusCode.OK, analyze(phone.accessToken, space, upload(phone, TestPictures.jpeg(300, 200, progressive = true))).status)
+    }
+
+    /** A store like S3: bytes only through [BlobStore.open], no file to hand out. */
+    private class StreamOnlyStore(private val files: FileBlobStore) : BlobStore by files {
+        override suspend fun file(spaceId: String, hash: String): Path? = null
+    }
+
+    @Test
+    fun aStoreWithoutFilesIsReadThroughACopyThatIsRemoved() {
+        val uploads = Files.createTempDirectory("kpui-blobs-test")
+        serverTest(blobStore = StreamOnlyStore(FileBlobStore(uploads.resolve("blobs"))), uploadsDir = uploads.resolve("uploads")) {
+            val phone = signIn()
+            val space = phone.account.personalSpaceId
+            val analysis = analyze(phone.accessToken, space, upload(phone, TestPictures.jpeg(2000, 1500, camera))).body<PhotoAnalysis>()
+            assertEquals(6, analysis.orientation)
+            assertEquals(1200 to 1600, analysis.thumbnails.large.width to analysis.thumbnails.large.height)
+            assertEquals(HttpStatusCode.UnprocessableEntity, analyze(phone.accessToken, space, upload(phone, "no picture".toByteArray())).status)
+            val left = Files.walk(uploads.resolve("uploads")).use { paths -> paths.filter { Files.isRegularFile(it) }.toList() }
+            assertEquals(emptyList(), left, "copies made for reading are deleted, also after a refusal")
+        }
     }
 }

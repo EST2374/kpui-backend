@@ -10,7 +10,11 @@ import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageReader
 import javax.imageio.ImageWriteParam
+import javax.imageio.stream.FileImageInputStream
+import javax.imageio.stream.ImageInputStream
+import javax.imageio.stream.MemoryCacheImageInputStream
 import javax.imageio.stream.MemoryCacheImageOutputStream
+import java.nio.file.Path
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -18,8 +22,22 @@ import kotlin.math.roundToInt
 /** A picture the JDK cannot decode (HEIC, WebP, a video, ciphertext) or one that is broken. */
 public class UnsupportedPictureException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** A picture with more pixels than the server decodes. */
-public class PictureTooLargeException(public val pixels: Long) : Exception("The picture has $pixels pixels.")
+/** A picture that would take more memory to decode than the server spends on one: [detail] says which limit. */
+public class PictureTooLargeException(public val pixels: Long, public val detail: String) : Exception(detail)
+
+/** How much of a picture [Thumbnails] decodes. */
+public data class PictureLimits(
+    /** The most pixels (width × height) of any picture. */
+    val maxPixels: Long = 250_000_000,
+    /**
+     * The most pixels of a progressive JPEG. The decoder keeps every coefficient of such a
+     * picture in memory outside the Java heap, 3 to 6 bytes a pixel, whatever size is asked
+     * for, where other formats are read a few lines at a time.
+     */
+    val maxProgressivePixels: Long = 36_000_000,
+    /** The most bytes one strip or tile of a TIFF may decode to; the reader holds one at a time. */
+    val maxTileBytes: Long = 64L * 1024 * 1024,
+)
 
 /** A JPEG thumbnail as made: its bytes and its size in pixels. */
 public class Thumbnail(public val bytes: ByteArray, public val width: Int, public val height: Int)
@@ -40,8 +58,9 @@ public class Picture(
 
 /**
  * Thumbnails with the JDK's ImageIO, which reads JPEG, PNG, GIF, BMP and TIFF. The picture is
- * read subsampled to at most twice the large size, so a 200-megapixel panorama costs tens of
- * megabytes rather than gigabytes, then turned upright by its EXIF orientation and scaled down
+ * read from its file, subsampled to at most twice the large size, so a 200-megapixel panorama
+ * costs tens of megabytes rather than gigabytes ([PictureLimits] refuses the kinds that cannot be
+ * read that way), then turned upright by its EXIF orientation and scaled down
  * in halving steps (a single bilinear step from far above would alias). Thumbnails are JPEGs
  * without metadata: they carry no place even when the original does.
  */
@@ -59,35 +78,66 @@ public object Thumbnails {
         ImageIO.setUseCache(false)
     }
 
-    /** Reads [bytes] and makes both thumbnails; refuses pictures of more than [maxPixels]. */
-    public fun make(bytes: ByteArray, maxPixels: Long): Picture {
-        val input = ImageIO.createImageInputStream(ByteArrayInputStream(bytes)) ?: throw UnsupportedPictureException("No image input.")
-        input.use {
-            val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: throw UnsupportedPictureException("Not a format the server reads.")
-            try {
-                reader.input = input
-                return read(reader, bytes, maxPixels)
-            } catch (e: PictureTooLargeException) {
-                throw e
-            } catch (e: UnsupportedPictureException) {
-                throw e
-            } catch (e: Exception) {
-                // IIOException for broken or unsupported data (CMYK JPEGs, say), and the runtime
-                // exceptions that some readers throw on malformed input.
-                throw UnsupportedPictureException("The picture cannot be read: ${e.message}", e)
-            } finally {
-                reader.dispose()
-            }
+    /** The formats read, by media type; ImageIO would also take WBMP, which has no signature to tell it by. */
+    private val FORMATS = setOf("image/jpeg", "image/png", "image/gif", "image/bmp", "image/tiff")
+
+    /** Reads the picture in [file] and makes both thumbnails, within [limits]. */
+    public fun make(file: Path, limits: PictureLimits = PictureLimits()): Picture =
+        // Seeks in the file itself, so the picture's bytes never sit in memory.
+        FileImageInputStream(file.toFile()).use { make(it, limits) }
+
+    /** Reads the picture in [bytes] and makes both thumbnails, within [limits]. */
+    public fun make(bytes: ByteArray, limits: PictureLimits = PictureLimits()): Picture =
+        MemoryCacheImageInputStream(ByteArrayInputStream(bytes)).use { make(it, limits) }
+
+    private fun make(input: ImageInputStream, limits: PictureLimits): Picture {
+        var reader: ImageReader? = null
+        try {
+            val head = Exif.head(input)
+            input.seek(0)
+            reader = ImageIO.getImageReaders(input).asSequence().firstOrNull { mediaTypeOf(it) in FORMATS }
+                ?: throw UnsupportedPictureException("Not a format the server reads.")
+            reader.input = input
+            return read(reader, head, limits)
+        } catch (e: PictureTooLargeException) {
+            throw e
+        } catch (e: UnsupportedPictureException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            // A format whose reader allocates by what the file claims (one huge strip, say) asked
+            // for more than the heap has. The request for that one array failed and nothing else
+            // was lost, so this is one refused picture rather than a server error.
+            throw PictureTooLargeException(0, "The picture takes more memory to read than the server has.")
+        } catch (e: Exception) {
+            // IIOException for broken or unsupported data (CMYK JPEGs, say), and the runtime
+            // exceptions that some readers throw on malformed input.
+            throw UnsupportedPictureException("The picture cannot be read: ${e.message}", e)
+        } finally {
+            reader?.dispose()
         }
     }
 
-    private fun read(reader: ImageReader, bytes: ByteArray, maxPixels: Long): Picture {
+    private fun mediaTypeOf(reader: ImageReader): String =
+        reader.originatingProvider?.mimeTypes?.firstOrNull { it.startsWith("image/") && !it.startsWith("image/x-") } ?: "image/${reader.formatName.lowercase()}"
+
+    private fun read(reader: ImageReader, head: JpegHead?, limits: PictureLimits): Picture {
         val width = reader.getWidth(0)
         val height = reader.getHeight(0)
         val pixels = width.toLong() * height
-        if (pixels > maxPixels) throw PictureTooLargeException(pixels)
-        val mediaType = reader.originatingProvider?.mimeTypes?.firstOrNull { it.startsWith("image/") } ?: "image/${reader.formatName.lowercase()}"
-        val exif = if (mediaType == "image/jpeg") Exif.read(bytes) else null
+        if (pixels > limits.maxPixels) throw PictureTooLargeException(pixels, "The picture has $pixels pixels; the server reads at most ${limits.maxPixels}.")
+        val mediaType = mediaTypeOf(reader)
+        if (mediaType == "image/jpeg" && head?.progressive != false && pixels > limits.maxProgressivePixels) {
+            throw PictureTooLargeException(pixels, "The picture is a progressive JPEG of $pixels pixels; the server reads at most ${limits.maxProgressivePixels} of those.")
+        }
+        if (mediaType == "image/tiff") {
+            // Strips count as tiles as wide as the picture. Four bytes a pixel when the reader cannot say.
+            val bytesPerPixel = reader.getRawImageType(0)?.sampleModel?.let { model -> (0 until model.numBands).sumOf { (model.getSampleSize(it) + 7) / 8 } } ?: 4
+            val tileBytes = reader.getTileWidth(0).toLong() * reader.getTileHeight(0) * bytesPerPixel
+            if (tileBytes > limits.maxTileBytes) {
+                throw PictureTooLargeException(pixels, "The TIFF's strips or tiles decode to $tileBytes bytes each; the server reads at most ${limits.maxTileBytes}.")
+            }
+        }
+        val exif = head?.exif?.let(Exif::readBlock)
 
         val param = reader.defaultReadParam
         val step = max(1, ceil(max(width, height) / (2.0 * LARGE)).toInt())

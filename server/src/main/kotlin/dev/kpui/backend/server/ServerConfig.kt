@@ -6,6 +6,7 @@ import dev.kpui.backend.auth.AndroidApp
 import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.S3Config
+import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.db.DatabaseConfig
 import dev.kpui.backend.privacy.RetentionConfig
 import dev.kpui.backend.push.PushConfig
@@ -49,7 +50,8 @@ KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED, KPUI_RETENTION_UNREFERE
 KPUI_S3_ACCESS_KEY, KPUI_S3_SECRET_KEY (or KPUI_S3_SECRET_KEY_FILE), KPUI_S3_PREFIX,
 KPUI_S3_PATH_STYLE, KPUI_PUSH_ALLOWED_HOSTS (comma-separated), KPUI_PUSH_MIN_INTERVAL,
 KPUI_PUSH_CONTACT, KPUI_PASSKEYS_RP_ID (the domain; empty: passkeys off), KPUI_PASSKEYS_RP_NAME,
-KPUI_PASSKEYS_ORIGINS and KPUI_PASSKEYS_ANDROID_APPS (comma-separated)."""
+KPUI_PASSKEYS_ORIGINS and KPUI_PASSKEYS_ANDROID_APPS (comma-separated), KPUI_PHOTOS_MAX_SIZE,
+KPUI_PHOTOS_MAX_PIXELS, KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS and KPUI_PHOTOS_CONCURRENT."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -99,6 +101,8 @@ public data class ServerConfig(
     val push: PushConfig = PushConfig(),
     /** The relying party of passkeys, or null while no domain is set and passkeys are off. */
     val passkeys: PasskeysConfig? = null,
+    /** What the server decodes as a picture, and how many at once. */
+    val photos: PhotosConfig = PhotosConfig(),
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -132,6 +136,10 @@ public data class ServerConfig(
             "KPUI_PASSKEYS_RP_NAME" to "kpui.passkeys.rp-name",
             "KPUI_PASSKEYS_ORIGINS" to "kpui.passkeys.origins",
             "KPUI_PASSKEYS_ANDROID_APPS" to "kpui.passkeys.android-apps",
+            "KPUI_PHOTOS_MAX_SIZE" to "kpui.photos.max-size",
+            "KPUI_PHOTOS_MAX_PIXELS" to "kpui.photos.max-pixels",
+            "KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS" to "kpui.photos.max-progressive-pixels",
+            "KPUI_PHOTOS_CONCURRENT" to "kpui.photos.concurrent",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -201,6 +209,12 @@ public data class ServerConfig(
                     },
                 ),
                 passkeys = passkeys(config),
+                photos = PhotosConfig(
+                    maxBytes = config.getBytes("photos.max-size"),
+                    maxPixels = config.getLong("photos.max-pixels"),
+                    maxProgressivePixels = config.getLong("photos.max-progressive-pixels"),
+                    concurrent = config.getInt("photos.concurrent").also { require(it >= 1) { "kpui.photos.concurrent is at least 1" } },
+                ),
             )
         }
 

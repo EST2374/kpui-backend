@@ -2,7 +2,9 @@ package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.PasskeysConfig
 import dev.kpui.backend.auth.Passwords
+import dev.kpui.backend.blobs.BlobStore
 import dev.kpui.backend.blobs.BlobsConfig
+import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
@@ -18,6 +20,8 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -46,11 +50,20 @@ fun serverTest(
     pushConfig: PushConfig = PushConfig(),
     passkeys: PasskeysConfig? = null,
     photosConfig: PhotosConfig = PhotosConfig(),
+    /** Where blobs are kept; null: files in a temporary directory. */
+    blobStore: BlobStore? = null,
+    /** Where uploads in progress are written; null: a temporary directory. */
+    uploadsDir: Path? = null,
     block: suspend ServerTest.() -> Unit,
 ) {
     TestDatabases.open().use { db ->
         val clock = TestClock()
-        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig)
+        val services = Services(
+            db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat,
+            blobStore = blobStore ?: FileBlobStore(Files.createTempDirectory("kpui-blobs")),
+            uploadsDir = uploadsDir ?: Files.createTempDirectory("kpui-uploads"),
+            blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig,
+        )
         testApplication {
             application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()

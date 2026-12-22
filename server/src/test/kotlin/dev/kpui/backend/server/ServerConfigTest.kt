@@ -87,6 +87,21 @@ class ServerConfigTest {
     }
 
     @Test
+    fun thePictureLimitsCanBeLoweredForASmallMachine() {
+        val defaults = ServerConfig.load(CommandLine(), environment = emptyMap()).photos
+        assertEquals(dev.kpui.backend.photos.PhotosConfig(), defaults, "the file's defaults are the code's")
+        val small = ServerConfig.load(
+            CommandLine(),
+            environment = mapOf("KPUI_PHOTOS_MAX_SIZE" to "32M", "KPUI_PHOTOS_MAX_PIXELS" to "60000000", "KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS" to "12000000", "KPUI_PHOTOS_CONCURRENT" to "1"),
+        ).photos
+        assertEquals(32L * 1024 * 1024, small.maxBytes)
+        assertEquals(60_000_000, small.maxPixels)
+        assertEquals(12_000_000, small.maxProgressivePixels)
+        assertEquals(1, small.concurrent)
+        assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = mapOf("KPUI_PHOTOS_CONCURRENT" to "0")) }
+    }
+
+    @Test
     fun aPasswordCanComeFromAFile() {
         val secret = file("s3cret\n")
         val config = ServerConfig.load(CommandLine(), environment = mapOf("KPUI_DB_PASSWORD_FILE" to secret.path))

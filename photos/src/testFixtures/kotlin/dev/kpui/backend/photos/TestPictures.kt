@@ -5,7 +5,10 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
+import javax.imageio.stream.MemoryCacheImageOutputStream
 
 /** What a test picture's EXIF block says; null fields are left out. */
 data class TestExif(
@@ -25,14 +28,15 @@ data class TestExif(
     val littleEndian: Boolean = false,
 )
 
-/** Pictures for tests: JPEGs with an EXIF block written here, and plain PNGs. */
+/** Pictures for tests: JPEGs with an EXIF block written here, plain PNGs, TIFFs and a WBMP. */
 object TestPictures {
     /**
      * A [width] × [height] JPEG, red in its top-left quarter and blue elsewhere (so a test can
      * tell where the top-left went after turning), with [exif] as an APP1 block if given.
      */
-    fun jpeg(width: Int, height: Int, exif: TestExif? = null): ByteArray {
-        val bytes = encode(marked(width, height, BufferedImage.TYPE_INT_RGB), "jpeg")
+    fun jpeg(width: Int, height: Int, exif: TestExif? = null, progressive: Boolean = false): ByteArray {
+        val image = marked(width, height, BufferedImage.TYPE_INT_RGB)
+        val bytes = if (progressive) encodeProgressive(image) else encode(image, "jpeg")
         if (exif == null) return bytes
         val tiff = tiff(exif)
         val segment = ByteArrayOutputStream()
@@ -49,6 +53,44 @@ object TestPictures {
 
     /** A PNG with transparency, marked like [jpeg]. */
     fun png(width: Int, height: Int): ByteArray = encode(marked(width, height, BufferedImage.TYPE_INT_ARGB), "png")
+
+    /** A TIFF marked like [jpeg], in strips of [rowsPerStrip] rows; all rows in one strip by default. */
+    fun tiffPicture(width: Int, height: Int, rowsPerStrip: Int = height): ByteArray {
+        val writer = ImageIO.getImageWritersByFormatName("tiff").next()
+        val out = ByteArrayOutputStream()
+        try {
+            MemoryCacheImageOutputStream(out).use { stream ->
+                writer.output = stream
+                val param = writer.defaultWriteParam
+                param.tilingMode = ImageWriteParam.MODE_EXPLICIT
+                // A "tile" as wide as the picture is written as a strip.
+                param.setTiling(width, rowsPerStrip, 0, 0)
+                writer.write(null, IIOImage(marked(width, height, BufferedImage.TYPE_INT_RGB), null, null), param)
+            }
+        } finally {
+            writer.dispose()
+        }
+        return out.toByteArray()
+    }
+
+    /** A WBMP, the one format ImageIO reads that the server refuses: it has no signature. */
+    fun wbmp(width: Int, height: Int): ByteArray = encode(BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY), "wbmp")
+
+    private fun encodeProgressive(image: BufferedImage): ByteArray {
+        val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
+        val out = ByteArrayOutputStream()
+        try {
+            MemoryCacheImageOutputStream(out).use { stream ->
+                writer.output = stream
+                val param = writer.defaultWriteParam
+                param.progressiveMode = ImageWriteParam.MODE_DEFAULT
+                writer.write(null, IIOImage(image, null, null), param)
+            }
+        } finally {
+            writer.dispose()
+        }
+        return out.toByteArray()
+    }
 
     private fun marked(width: Int, height: Int, type: Int): BufferedImage {
         val image = BufferedImage(width, height, type)

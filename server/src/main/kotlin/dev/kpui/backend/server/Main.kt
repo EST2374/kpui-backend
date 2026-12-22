@@ -49,6 +49,7 @@ public fun main(args: Array<String>) {
         blobsConfig = config.blobs,
         pushConfig = config.push,
         passkeys = config.passkeys,
+        photosConfig = config.photos,
     )
 
     commandLine.admin?.let { command ->

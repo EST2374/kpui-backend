@@ -379,8 +379,18 @@ things are; that is stated in the privacy page.
   the space. It reads EXIF with a small reader of its own (`photos/Exif.kt`: IFD0, Exif and GPS
   IFDs, every read bounds-checked) rather than a library that reads far more than the payload
   keeps. It writes no entity: the client puts the answer into the payload, and thumbnails no
-  entity names are collected like any blob. At most two pictures decode at once; larger than
-  256 MiB or 250 megapixels is the phone's job.
+  entity names are collected like any blob.
+- **Its memory is bounded**, since any member can ask for it and a family's server is small.
+  The picture is read from the store's file (from S3, a copy beside the uploads), never loaded
+  into the heap, and the reader takes a few lines at a time whatever the picture's size: two
+  200-megapixel photos at once stay under 400 MB of resident memory with a 256 MB heap. What
+  cannot be read that way is refused with `photos.too_large` before decoding: a progressive
+  JPEG above 36 megapixels (libjpeg holds every coefficient of it outside the heap, 3 to 6
+  bytes a pixel: a file of 1.5 MB claiming 250 megapixels took 750 MB), a TIFF whose strips
+  or tiles decode to more than 64 MiB each, and anything above 256 MiB or 250 megapixels. A
+  JPEG whose frame the server cannot find counts as progressive. Only the five formats are
+  read; ImageIO's WBMP reader, which has no signature to go by, is left out. At most two
+  pictures decode at once. The limits are settings (`kpui.photos`, `KPUI_PHOTOS_*`).
 - **Places** are personal data. They stay in the user's space; a copy in a shared album leaves
   the place out of the payload and is made from a file whose EXIF place was removed, unless the
   user keeps it. Thumbnails never carry EXIF.

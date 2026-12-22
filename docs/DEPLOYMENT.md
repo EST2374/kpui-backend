@@ -48,6 +48,14 @@ Switching an installation from one store to the other means copying the blobs ov
 have 4 GiB (`KPUI_BLOBS_MAX_SIZE`); `KPUI_BLOBS_QUOTA` (for example `20G`) limits what the
 spaces of one account may hold in all, and is off by default.
 
+The server makes the thumbnails of pictures that a browser or a desktop client uploads (the
+phones make their own). That is the one thing here that takes real memory, and it is bounded
+for the 2 GB host above: at most two pictures at once, read line by line, a few hundred
+megabytes in all. On a smaller host set `KPUI_PHOTOS_CONCURRENT=1`, and lower
+`KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS` (36000000; a progressive JPEG of that size takes up to
+220 MB outside the Java heap while it is decoded). Pictures beyond the limits simply get no
+thumbnail from the server.
+
 ## First start
 
 1. Clone the repository and create `deploy/.env` (never committed; Compose reads it for

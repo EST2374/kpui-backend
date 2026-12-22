@@ -3,6 +3,7 @@ package dev.kpui.backend.photos
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import javax.imageio.stream.ImageInputStream
 
 /**
  * What a picture's EXIF says that the photos payload keeps: the camera, the orientation, when it
@@ -21,6 +22,17 @@ public data class ExifData(
     val altitude: Double? = null,
 )
 
+/** What [Exif.head] found before a JPEG's picture data. */
+internal class JpegHead(
+    /** The TIFF structure of the first `Exif` APP1 segment, for [Exif.readBlock]. */
+    val exif: ByteArray?,
+    /**
+     * Whether the frame is progressive (or another kind that is decoded as a whole); null if
+     * the reading stopped before a frame, which callers take as "may be".
+     */
+    val progressive: Boolean?,
+)
+
 /**
  * Reads the EXIF block (APP1) of a JPEG: the few tags of [ExifData], from IFD0, the Exif IFD and
  * the GPS IFD. The bytes come from users, so every read is checked against the block's bounds,
@@ -37,10 +49,65 @@ public object Exif {
     /** Entries of one IFD beyond which the block is taken as broken. */
     private const val MAX_ENTRIES = 1000
 
+    /** Segments before the picture data beyond which a JPEG is refused. */
+    private const val MAX_SEGMENTS = 2000
+
+    /** Fill bytes (FF) before one marker beyond which [head] stops looking. */
+    private const val MAX_FILL = 64
+
     /** The EXIF of [jpeg], or null if it is not a JPEG or has no EXIF block. */
     public fun read(jpeg: ByteArray): ExifData? {
         val tiff = findApp1(jpeg) ?: return null
         return runCatching { Tiff(jpeg, tiff.first, tiff.second).read() }.getOrNull()
+    }
+
+    /** The EXIF in [block], the TIFF structure of an APP1 segment after its `Exif` header. */
+    public fun readBlock(block: ByteArray): ExifData? = runCatching { Tiff(block, 0, block.size).read() }.getOrNull()
+
+    /**
+     * What the segments of the JPEG in [input] before its picture data say, read by seeking from
+     * segment to segment, so that a large file is never loaded: the EXIF block and whether the
+     * picture is progressive. Null if [input] is not a JPEG. Leaves the stream anywhere.
+     */
+    internal fun head(input: ImageInputStream): JpegHead? {
+        input.seek(0)
+        if (input.read() != 0xFF || input.read() != SOI) return null
+        var exif: ByteArray? = null
+        var at = 2L
+        // Cameras write a dozen segments; a file with thousands of them is made to be slow to read.
+        repeat(MAX_SEGMENTS) {
+            input.seek(at)
+            if (input.read() != 0xFF) return JpegHead(exif, progressive = null)
+            var marker = input.read()
+            var fill = 0
+            while (marker == 0xFF) {
+                if (++fill > MAX_FILL) return JpegHead(exif, progressive = null)
+                at++
+                marker = input.read()
+            }
+            when {
+                marker < 0 || marker == SOS || marker == EOI -> return JpegHead(exif, progressive = null)
+                marker == 0x01 || marker in 0xD0..0xD7 -> at += 2 // markers without a length
+                else -> {
+                    val high = input.read()
+                    val low = input.read()
+                    if (low < 0) return JpegHead(exif, progressive = null)
+                    val length = (high shl 8) or low
+                    if (length < 2) return JpegHead(exif, progressive = null)
+                    // A start of frame: C0 and C1 are read line by line, C2 holds the whole picture's coefficients.
+                    if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) return JpegHead(exif, progressive = marker != 0xC0 && marker != 0xC1)
+                    if (marker == APP1 && exif == null && length >= 8) {
+                        val header = ByteArray(6)
+                        if (input.read(header) == 6 && String(header, Charsets.ISO_8859_1) == "Exif\u0000\u0000") {
+                            val block = ByteArray(length - 8)
+                            if (readFully(input, block)) exif = block
+                        }
+                    }
+                    at += 2 + length
+                }
+            }
+        }
+        throw UnsupportedPictureException("The JPEG has more than $MAX_SEGMENTS segments before its picture.")
     }
 
     /** Where the TIFF structure of the first `Exif` APP1 segment starts, and where it ends. */
@@ -68,6 +135,16 @@ public object Exif {
             at = end
         }
         return null
+    }
+
+    private fun readFully(input: ImageInputStream, target: ByteArray): Boolean {
+        var done = 0
+        while (done < target.size) {
+            val n = input.read(target, done, target.size - done)
+            if (n < 0) return false
+            done += n
+        }
+        return true
     }
 
     private fun u8(bytes: ByteArray, at: Int) = bytes[at].toInt() and 0xFF

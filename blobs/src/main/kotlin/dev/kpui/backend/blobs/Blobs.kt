@@ -12,6 +12,7 @@ import dev.kpui.backend.db.update
 import dev.kpui.backend.sync.BlobLinks
 import dev.kpui.backend.sync.SyncCodes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,6 +20,7 @@ import org.slf4j.LoggerFactory
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.sql.Connection
@@ -298,6 +300,33 @@ public class Blobs(
 
     /** Opens [length] bytes of a blob from [offset]; check access with [sizeOf] first. */
     public suspend fun open(spaceId: String, hash: String, offset: Long, length: Long): InputStream = store.open(spaceId, hash, offset, length)
+
+    /**
+     * Runs [block] with blob [hash] of [spaceId] ([size] bytes) as a file to read and seek in,
+     * so that work on a large blob (decoding a picture) keeps it out of memory. A file store
+     * hands its own file; from any other store the bytes are copied to a file beside the uploads,
+     * which is deleted afterwards. Check access with [sizeOf] first.
+     */
+    public suspend fun <T> withFile(spaceId: String, hash: String, size: Long, block: suspend (Path) -> T): T {
+        store.file(spaceId, hash)?.let { return block(it) }
+        val copy = withContext(Dispatchers.IO) {
+            val dir = uploadsDir.resolve(spaceId)
+            Files.createDirectories(dir)
+            Files.createTempFile(dir, "read-", ".blob").also { file ->
+                try {
+                    store.open(spaceId, hash, 0, size).use { Files.copy(it, file, StandardCopyOption.REPLACE_EXISTING) }
+                } catch (e: Throwable) {
+                    file.deleteIfExists()
+                    throw e
+                }
+            }
+        }
+        try {
+            return block(copy)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { copy.deleteIfExists() }
+        }
+    }
 
     // ---- quota ----
 

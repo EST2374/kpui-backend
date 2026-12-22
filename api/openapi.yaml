@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.10.0
+  version: 0.10.1
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -1514,9 +1514,13 @@ paths:
         writes no entity: the client puts the answer into the payload and lists the thumbnails
         in `blob_refs`; thumbnails no entity names are collected after the grace period like any
         blob. Anything else (HEIC, WebP, videos, ciphertext) is 422 `photos.unsupported`: the
-        phone makes those thumbnails itself. Pictures above 256 MiB or 250 megapixels are 413
-        `photos.too_large`. Needs write access to the space; the thumbnails count against the
-        owner's quota (507). Asking again for the same blob gives the same thumbnails.
+        phone makes those thumbnails itself. Pictures that would take too much of the server's
+        memory are 413 `photos.too_large`, and the client makes their thumbnails or shows none:
+        by default above 256 MiB or 250 megapixels, a progressive JPEG above 36 megapixels
+        (it is decoded as a whole, where the others are read line by line), and a TIFF whose
+        strips or tiles are larger than 64 MiB each; the operator may set the limits lower.
+        Needs write access to the space; the thumbnails count against the owner's quota (507).
+        Asking again for the same blob gives the same thumbnails.
       responses:
         "200":
           description: What the picture says, and its thumbnails.

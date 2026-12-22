@@ -50,6 +50,7 @@ public fun main(args: Array<String>) {
         pushConfig = config.push,
         passkeys = config.passkeys,
         photosConfig = config.photos,
+        oidcConfig = config.oidc,
     )
 
     commandLine.admin?.let { command ->

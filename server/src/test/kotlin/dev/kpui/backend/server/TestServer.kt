@@ -10,6 +10,7 @@ import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.photos.PhotosCollections
 import dev.kpui.backend.photos.PhotosConfig
+import dev.kpui.backend.oidc.OidcConfig
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.testing.TestClock
@@ -50,6 +51,7 @@ fun serverTest(
     pushConfig: PushConfig = PushConfig(),
     passkeys: PasskeysConfig? = null,
     photosConfig: PhotosConfig = PhotosConfig(),
+    oidcConfig: OidcConfig? = null,
     /** Where blobs are kept; null: files in a temporary directory. */
     blobStore: BlobStore? = null,
     /** Where uploads in progress are written; null: a temporary directory. */
@@ -62,7 +64,7 @@ fun serverTest(
             db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat,
             blobStore = blobStore ?: FileBlobStore(Files.createTempDirectory("kpui-blobs")),
             uploadsDir = uploadsDir ?: Files.createTempDirectory("kpui-uploads"),
-            blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig,
+            blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig, oidcConfig = oidcConfig,
         )
         testApplication {
             application { kpuiModule(services) }

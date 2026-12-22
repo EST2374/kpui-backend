@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":photos"))
     implementation(project(":privacy"))
     implementation(project(":push"))
+    implementation(project(":oidc"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

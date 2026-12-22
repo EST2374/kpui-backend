@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.10.2
+  version: 0.11.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -74,6 +74,29 @@ tags:
       `rotation_needed`, and the owner's device makes a new key for the remaining recipients.
       Clients read the key state when they start, after an `event: spaces`, and when they meet
       a `key_id` they have no envelope for.
+
+      **Device verification.** The server could hand out keys of its own making, so a device
+      wraps a space key only for keys it has reason to trust. A device that has checked another
+      recipient's keys (the user compared a code on both screens, or scanned a QR code) signs
+      them with its Ed25519 key and stores the signature (`signKeys`); `getSpaceKeys` lists the
+      signatures over each recipient's keys. A device trusts keys it checked itself and keys
+      signed by a key it trusts, and should sign what it has come to trust that way, so that
+      trust does not hang on one device staying signed in. The holder of the recovery secret
+      vouches for a new device with the recovery key's signing key. The server checks only that
+      a signature is the signer's; whom to trust is decided on the devices.
+
+      The signed bytes are these six lines in UTF-8, each ended by a line feed (`\n`): the text
+      `kpui-key-signature-v1`; the subject's kind, `device` or `recovery`; the subject's id (the
+      device's id, or the account's id for a recovery key); the id of the subject's account;
+      the subject's `encryption_key` (a recovery key's `public_key`); the subject's
+      `signing_key`, or an empty line for a recovery key that has none. Keys are written as the
+      API gives them (base64url without padding), ids likewise. Example: the Ed25519 key of
+      RFC 8032's first test (public `11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo`) signs the
+      device `01937f6e-8a2b-7c4d-9e0f-112233445566` of account
+      `01937f6e-0000-7000-8000-aabbccddeeff` with the encryption key
+      `hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo` and the signing key
+      `PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw` as
+      `SIsptAvV2wkBtVfglJ3EpDLUt4O_uNskxp4qodBDEJaP33JMwe_8gLBi7yHXESulOAWgPHn-ZwZnpgnyAHOSCg`.
   - name: spaces
     description: |
       Containers of synced data and their members. Every account has a personal space; shared
@@ -1626,8 +1649,10 @@ paths:
       summary: Set or replace the account's recovery key.
       description: |
         The secret half never reaches the server: the app shows it once for the user to write
-        down. A new key drops every envelope made for the old one; the devices wrap the space
-        keys for the new one again.
+        down. A new key drops every envelope made for the old one (the devices wrap the space
+        keys for the new one again) and every signature over it and made with it. `signing_key`
+        is the Ed25519 public key made from the same secret, with which its holder vouches for
+        a new device; the same `public_key` sent without it keeps the one that is set.
       requestBody:
         required: true
         content:
@@ -1649,6 +1674,58 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/keys/signatures:
+    post:
+      operationId: signKeys
+      tags: [keys]
+      summary: Vouch for a device's keys or a recovery key with a signature.
+      description: |
+        The calling device vouches that the subject's keys are genuine: with its own signing key
+        (`signer: device`), or, when the user has just entered the recovery secret on it, with
+        the recovery key's signing key (`signer: recovery`). The subject is a signed-in device
+        that set keys, or a recovery key, of the caller's own account or of an account it shares
+        a space with; anything else is 404, as is a subject that does not exist. The signature
+        is over the bytes the `keys` tag describes; one that is not the signer's over the keys
+        as the server has them is 422 `keys.signature_invalid`. 201 the first time; a signer's
+        later signature over the same subject replaces it (200). A device without keys gets 409
+        `keys.device_keys_missing`, an account without a recovery signing key 409
+        `keys.recovery_key_missing`. The members of the subject's spaces get `event: spaces`.
+        Signatures go when the keys they are about or were made with go: a device's with its
+        session, a recovery key's when it is replaced; and those between two accounts once
+        they share no space any more.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeySignatureUpload"
+      responses:
+        "200":
+          description: The signature replaced the signer's earlier one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeySignature"
+        "201":
+          description: The signature is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeySignature"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/{space_id}/keys:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1659,7 +1736,8 @@ paths:
       description: |
         For any member. `recipients` are the signed-in devices of the members that set keys,
         and the members' recovery keys, each with whether it has an envelope of the current
-        key. `rotation_needed` is true when a recipient that holds the current key is gone.
+        key and with the signatures of the space's other recipients over its keys (`signKeys`).
+        `rotation_needed` is true when a recipient that holds the current key is gone.
       responses:
         "200":
           description: The space's key state.
@@ -2046,7 +2124,8 @@ components:
             `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`,
             `push.delivery_failed`, `photos.unsupported`, `photos.too_large`,
             `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
-            `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`.
+            `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`,
+            `keys.signature_invalid`, `keys.recovery_key_missing`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -3274,12 +3353,48 @@ components:
       properties:
         public_key:
           $ref: "#/components/schemas/PublicKey"
+        signing_key:
+          $ref: "#/components/schemas/PublicKey"
     RecoveryKey:
       type: object
       required: [public_key, created_at]
       properties:
         public_key:
           $ref: "#/components/schemas/PublicKey"
+        signing_key:
+          $ref: "#/components/schemas/PublicKey"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+    KeySignatureValue:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{86}$"
+      description: An Ed25519 signature (64 bytes) in base64url without padding.
+    KeySignatureUpload:
+      type: object
+      required: [subject, subject_id, signer, signature]
+      properties:
+        subject:
+          $ref: "#/components/schemas/EnvelopeRecipient"
+        subject_id:
+          $ref: "#/components/schemas/Id"
+        signer:
+          allOf:
+            - $ref: "#/components/schemas/EnvelopeRecipient"
+          description: |
+            `device`: the calling device's signing key. `recovery`: the signing key of the
+            calling account's recovery key.
+        signature:
+          $ref: "#/components/schemas/KeySignatureValue"
+    KeySignature:
+      type: object
+      required: [signer, signer_id, signature, created_at]
+      properties:
+        signer:
+          $ref: "#/components/schemas/EnvelopeRecipient"
+        signer_id:
+          $ref: "#/components/schemas/Id"
+        signature:
+          $ref: "#/components/schemas/KeySignatureValue"
         created_at:
           $ref: "#/components/schemas/Timestamp"
     EnvelopeRecipient:
@@ -3354,7 +3469,7 @@ components:
             $ref: "#/components/schemas/Envelope"
     KeyRecipient:
       type: object
-      required: [recipient, recipient_id, account_id, encryption_key, has_current_key]
+      required: [recipient, recipient_id, account_id, encryption_key, has_current_key, signatures]
       properties:
         recipient:
           $ref: "#/components/schemas/EnvelopeRecipient"
@@ -3368,6 +3483,13 @@ components:
           $ref: "#/components/schemas/PublicKey"
         has_current_key:
           type: boolean
+        signatures:
+          type: array
+          description: |
+            Who vouches for these keys: the signatures of the space's other recipients that are
+            still signed in (or, for a recovery key, still set).
+          items:
+            $ref: "#/components/schemas/KeySignature"
     SpaceKeys:
       type: object
       required: [space_id, rotation_needed, keys, recipients]

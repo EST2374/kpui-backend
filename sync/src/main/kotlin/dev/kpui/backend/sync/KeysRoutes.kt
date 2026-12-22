@@ -50,6 +50,10 @@ public fun Keys.install(routing: Route, auth: Auth) {
                 val request = call.receive<NewSpaceKey>()
                 call.respond(HttpStatusCode.Created, keys.createKey(call.principal, call.spaceId(), request))
             }
+            post("/keys/signatures") {
+                val (view, created) = keys.sign(call.principal, call.receive<KeySignatureUpload>())
+                call.respond(if (created) HttpStatusCode.Created else HttpStatusCode.OK, view)
+            }
             post("/spaces/{space_id}/keys/{key_id}/envelopes") {
                 val request = call.receive<EnvelopesUpload>()
                 call.respond(keys.addEnvelopes(call.principal, call.spaceId(), call.parameters["key_id"]!!, request))

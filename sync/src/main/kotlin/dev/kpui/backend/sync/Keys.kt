@@ -32,6 +32,10 @@ import java.util.UUID
  * - When a recipient that holds the current key is gone (a device signed out, a member left),
  *   [spaceKeys] says `rotation_needed`, and the owner's device rotates; the new key's envelopes
  *   go to the remaining recipients only, and the gone ones' envelopes are dropped.
+ * - A device that has checked another recipient's keys (a code compared on both screens, a QR
+ *   code scanned) signs them ([sign]); [spaceKeys] lists each recipient's signatures, and a
+ *   device wraps a key only for recipients that a key it trusts has signed. The server checks
+ *   that a signature is the signer's, and decides nothing about trust.
  */
 public class Keys(
     private val db: Database,
@@ -64,20 +68,27 @@ public class Keys(
     }
 
     /**
-     * Sets the account's recovery key. A new one drops the envelopes made for the old one: the
-     * devices wrap the space keys for the new one again.
+     * Sets the account's recovery key. A new one drops the envelopes made for the old one (the
+     * devices wrap the space keys for the new one again) and the signatures over and by it.
+     * The same public key without a signing key keeps the signing key it has.
      */
     public suspend fun setRecoveryKey(principal: Principal, upload: RecoveryKeyUpload): RecoveryKeyView = db.write { connection ->
-        checkKeys(listOf("public_key" to upload.publicKey))
+        checkKeys(listOfNotNull("public_key" to upload.publicKey, upload.signingKey?.let { "signing_key" to it }))
         val account = principal.accountId.toString()
-        val existing = connection.queryOne("SELECT public_key FROM recovery_keys WHERE account_id = ?", account) { it.getString(1) }
-        if (existing != upload.publicKey) {
-            connection.update("DELETE FROM key_envelopes WHERE recipient_kind = ? AND recipient_id = ?", RECOVERY, account)
+        val existing = recoveryKey(connection, account)
+        val same = existing?.publicKey == upload.publicKey
+        val signingKey = upload.signingKey ?: existing?.signingKey?.takeIf { same }
+        if (!same) connection.update("DELETE FROM key_envelopes WHERE recipient_kind = ? AND recipient_id = ?", RECOVERY, account)
+        if (!same || existing.signingKey != signingKey) {
+            connection.update(
+                "DELETE FROM key_signatures WHERE (subject_kind = ? AND subject_id = ?) OR (signer_kind = ? AND signer_id = ?)",
+                RECOVERY, account, RECOVERY, account,
+            )
             // One statement, so that two devices setting a key at once leave one of the two.
             connection.update(
-                """INSERT INTO recovery_keys (account_id, public_key, created_at) VALUES (?, ?, ?)
-                   ON CONFLICT (account_id) DO UPDATE SET public_key = excluded.public_key, created_at = excluded.created_at""",
-                account, upload.publicKey, clock.millis(),
+                """INSERT INTO recovery_keys (account_id, public_key, signing_key, created_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT (account_id) DO UPDATE SET public_key = excluded.public_key, signing_key = excluded.signing_key, created_at = excluded.created_at""",
+                account, upload.publicKey, signingKey, clock.millis(),
             )
         }
         recoveryKey(connection, account)!!
@@ -175,6 +186,86 @@ public class Keys(
         connection.queryOne("SELECT key_id FROM spaces WHERE id = ?", spaceId) { it.getString(1) } != null
     }
 
+    // ---- device verification ----
+
+    /**
+     * Stores the signature of [principal]'s device, or of its account's recovery key, over the
+     * public keys of a device or of an account's recovery key: the signer vouches that those
+     * keys are that device's (that account's). The subject is a device or recovery key of the
+     * caller's own account or of an account it shares a space with; anything else is not
+     * found, so that nobody learns of devices of strangers. Returns the signature and whether
+     * it is new (a signer's second signature over the same keys replaces its first).
+     */
+    public suspend fun sign(principal: Principal, upload: KeySignatureUpload): Pair<KeySignatureView, Boolean> {
+        val self = principal.sessionId.toString()
+        val account = principal.accountId.toString()
+        val result = db.write { connection ->
+            val errors = mutableListOf<FieldError>()
+            if (upload.subject != DEVICE && upload.subject != RECOVERY) errors += FieldError("subject", "must be device or recovery")
+            if (upload.signer != DEVICE && upload.signer != RECOVERY) errors += FieldError("signer", "must be device or recovery")
+            if (upload.subjectId.length != 36 || runCatching { UUID.fromString(upload.subjectId) }.isFailure) errors += FieldError("subject_id", "must be a UUID")
+            if (!SIGNATURE.matches(upload.signature)) errors += FieldError("signature", "must be a 64-byte signature in base64url without padding")
+            val signerId = if (upload.signer == DEVICE) self else account
+            if (upload.subject == upload.signer && upload.subjectId == signerId) errors += FieldError("subject_id", "is the signer itself")
+            if (errors.isNotEmpty()) throw invalid(errors)
+
+            // Only devices that take part in encryption vouch, also when they sign with the recovery key.
+            val own = deviceKeys(connection, self)
+                ?: throw ProblemException(Problem(title = "No device keys", status = 409, code = KeyCodes.DEVICE_KEYS_MISSING, detail = "Set this device's keys first."))
+            val signerKey = if (upload.signer == DEVICE) {
+                own.signingKey
+            } else {
+                recoveryKey(connection, account)?.signingKey ?: throw ProblemException(
+                    Problem(title = "No recovery signing key", status = 409, code = KeyCodes.RECOVERY_KEY_MISSING, detail = "Set a recovery key with a signing key first."),
+                )
+            }
+            val subject = subject(connection, upload.subject, upload.subjectId)?.takeIf { it.accountId == account || sharesSpace(connection, account, it.accountId) }
+                ?: throw notFound("No such keys.")
+            if (!Ed25519.verify(signerKey, signedMessage(upload.subject, upload.subjectId, subject.accountId, subject.encryptionKey, subject.signingKey), upload.signature)) {
+                throw ProblemException(
+                    Problem(title = "Invalid signature", status = 422, code = KeyCodes.SIGNATURE_INVALID, detail = "The signature is not the signer's over the subject's keys as the server has them."),
+                )
+            }
+            val now = clock.millis()
+            val created = connection.update(
+                """INSERT INTO key_signatures (subject_kind, subject_id, signer_kind, signer_id, subject_account, signer_account, signature, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (subject_kind, subject_id, signer_kind, signer_id) DO NOTHING""",
+                upload.subject, upload.subjectId, upload.signer, signerId, subject.accountId, account, upload.signature, now,
+            ) == 1
+            if (!created) {
+                connection.update(
+                    "UPDATE key_signatures SET signature = ?, created_at = ? WHERE subject_kind = ? AND subject_id = ? AND signer_kind = ? AND signer_id = ?",
+                    upload.signature, now, upload.subject, upload.subjectId, upload.signer, signerId,
+                )
+            }
+            val spaces = connection.queryList("SELECT space_id FROM space_members WHERE account_id = ?", subject.accountId) { it.getString(1) }
+            Triple(KeySignatureView(upload.signer, signerId, upload.signature, iso(now)), created, spaces.associateWith { memberIds(connection, it) })
+        }
+        // The devices that waited for someone to vouch for the subject read the key state again.
+        result.third.forEach { (space, members) -> sync.membershipChanged(members, space) }
+        return result.first to result.second
+    }
+
+    /** The keys a signature is about. */
+    private class Subject(val accountId: String, val encryptionKey: String, val signingKey: String?)
+
+    /** The keys of the signed-in device or of the account's recovery key that [kind] and [id] name. */
+    private fun subject(connection: Connection, kind: String, id: String): Subject? = if (kind == DEVICE) {
+        connection.queryOne(
+            """SELECT k.account_id, k.encryption_key, k.signing_key FROM device_keys k JOIN sessions s ON s.id = k.session_id
+               WHERE k.session_id = ? AND s.revoked_at IS NULL AND s.refresh_expires_at > ? AND s.kind = 'device'""",
+            id, clock.millis(),
+        ) { Subject(it.getString(1), it.getString(2), it.getString(3)) }
+    } else {
+        recoveryKey(connection, id)?.let { Subject(id, it.publicKey, it.signingKey) }
+    }
+
+    private fun sharesSpace(connection: Connection, account: String, other: String): Boolean =
+        connection.queryOne(
+            "SELECT 1 FROM space_members a JOIN space_members b ON b.space_id = a.space_id WHERE a.account_id = ? AND b.account_id = ?",
+            account, other,
+        ) { true } ?: false
+
     // ---- export and retention ----
 
     override suspend fun exportFiles(accountId: UUID): Map<String, String> {
@@ -191,24 +282,46 @@ public class Keys(
                    ORDER BY space_id, created_at, key_id, recipient_kind, recipient_id""",
                 RECOVERY, account, DEVICE, account,
             ) { ExportedEnvelope(it.getString("space_id"), envelopeRow(it)) }
-            KeysExport(devices, recoveryKey(connection, account), envelopes)
+            // Who vouched for the account's keys, and for whose keys its devices vouched.
+            val signatures = connection.queryList(
+                """SELECT * FROM key_signatures WHERE subject_account = ? OR signer_account = ?
+                   ORDER BY created_at, subject_kind, subject_id, signer_kind, signer_id""",
+                account, account,
+            ) {
+                ExportedSignature(
+                    it.getString("subject_kind"), it.getString("subject_id"),
+                    KeySignatureView(it.getString("signer_kind"), it.getString("signer_id"), it.getString("signature"), iso(it.getLong("created_at"))),
+                )
+            }
+            KeysExport(devices, recoveryKey(connection, account), envelopes, signatures)
         }
-        if (export.devices.isEmpty() && export.recoveryKey == null && export.envelopes.isEmpty()) return emptyMap()
+        if (export.devices.isEmpty() && export.recoveryKey == null && export.envelopes.isEmpty() && export.signatures.isEmpty()) return emptyMap()
         return mapOf("encryption-keys.json" to exportJson.encodeToString(KeysExport.serializer(), export))
     }
 
     /**
      * Drops envelopes of keys that are no longer current for devices whose session is gone: nobody
      * can fetch them any more. Envelopes of the current key stay, since they tell
-     * [spaceKeys] that a rotation is needed.
+     * [spaceKeys] that a rotation is needed. Drops signatures over and by keys that are gone
+     * with their session, and those between accounts that share no space any more.
      */
     override suspend fun purge(expiredBefore: Instant): Int = db.write { connection ->
-        connection.update(
+        val envelopes = connection.update(
             """DELETE FROM key_envelopes WHERE recipient_kind = ?
                AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = key_envelopes.recipient_id)
                AND key_id <> COALESCE((SELECT sp.key_id FROM spaces sp WHERE sp.id = key_envelopes.space_id), '')""",
             DEVICE,
         )
+        val signatures = connection.update(
+            """DELETE FROM key_signatures
+               WHERE (subject_kind = ? AND NOT EXISTS (SELECT 1 FROM device_keys k WHERE k.session_id = key_signatures.subject_id))
+                  OR (signer_kind = ? AND NOT EXISTS (SELECT 1 FROM device_keys k WHERE k.session_id = key_signatures.signer_id))
+                  OR (subject_account <> signer_account AND NOT EXISTS (
+                        SELECT 1 FROM space_members a JOIN space_members b ON b.space_id = a.space_id
+                        WHERE a.account_id = key_signatures.subject_account AND b.account_id = key_signatures.signer_account))""",
+            DEVICE, DEVICE,
+        )
+        envelopes + signatures
     }
 
     // ---- helpers ----
@@ -223,9 +336,24 @@ public class Keys(
                 "${it.getString(1)}:${it.getString(2)}"
             }.toSet()
         }.orEmpty()
-        val recipients = recipients(connection, spaceId).map { it.copy(hasCurrentKey = "${it.recipient}:${it.recipientId}" in holders) }
-        val active = recipients.map { "${it.recipient}:${it.recipientId}" }.toSet()
-        return SpaceKeysView(spaceId, current, rotationNeeded = (holders - active).isNotEmpty(), keys = keys, recipients = recipients)
+        val active = recipients(connection, spaceId)
+        val live = active.map { "${it.recipient}:${it.recipientId}" }.toSet()
+        // Signatures among the space's recipients only: a signer from elsewhere would tell the
+        // members of a device they have no business knowing, and one that is gone vouches no more.
+        val signatures = connection.queryList(
+            """SELECT subject_kind, subject_id, signer_kind, signer_id, signature, created_at FROM key_signatures
+               WHERE subject_account IN (SELECT account_id FROM space_members WHERE space_id = ?)
+                 AND signer_account IN (SELECT account_id FROM space_members WHERE space_id = ?)
+               ORDER BY created_at, signer_kind, signer_id""",
+            spaceId, spaceId,
+        ) { "${it.getString(1)}:${it.getString(2)}" to KeySignatureView(it.getString(3), it.getString(4), it.getString(5), iso(it.getLong(6))) }
+            .filter { "${it.second.signer}:${it.second.signerId}" in live }
+            .groupBy({ it.first }, { it.second })
+        val recipients = active.map {
+            val key = "${it.recipient}:${it.recipientId}"
+            it.copy(hasCurrentKey = key in holders, signatures = signatures[key].orEmpty())
+        }
+        return SpaceKeysView(spaceId, current, rotationNeeded = (holders - live).isNotEmpty(), keys = keys, recipients = recipients)
     }
 
     /** Who may hold the space's key: the signed-in devices of its members that set keys, and the members' recovery keys. */
@@ -240,10 +368,10 @@ public class Keys(
             spaceId, now,
         ) { KeyRecipient(DEVICE, it.getString(1), it.getString(2), it.getString(3), it.getString(4), hasCurrentKey = false) }
         val recovery = connection.queryList(
-            """SELECT r.account_id, r.public_key FROM recovery_keys r JOIN space_members m ON m.account_id = r.account_id AND m.space_id = ?
+            """SELECT r.account_id, r.public_key, r.signing_key FROM recovery_keys r JOIN space_members m ON m.account_id = r.account_id AND m.space_id = ?
                ORDER BY r.account_id""",
             spaceId,
-        ) { KeyRecipient(RECOVERY, it.getString(1), it.getString(1), it.getString(2), null, hasCurrentKey = false) }
+        ) { KeyRecipient(RECOVERY, it.getString(1), it.getString(1), it.getString(2), it.getString(3), hasCurrentKey = false) }
         return devices + recovery
     }
 
@@ -313,7 +441,9 @@ public class Keys(
     )
 
     private fun recoveryKey(connection: Connection, accountId: String): RecoveryKeyView? =
-        connection.queryOne("SELECT public_key, created_at FROM recovery_keys WHERE account_id = ?", accountId) { RecoveryKeyView(it.getString(1), iso(it.getLong(2))) }
+        connection.queryOne("SELECT public_key, signing_key, created_at FROM recovery_keys WHERE account_id = ?", accountId) {
+            RecoveryKeyView(it.getString(1), it.getString(2), iso(it.getLong(3)))
+        }
 
     private fun checkKeys(keys: List<Pair<String, String>>) {
         val errors = keys.filterNot { PUBLIC_KEY.matches(it.second) }.map { FieldError(it.first, "must be a 32-byte key in base64url without padding") }
@@ -327,9 +457,18 @@ public class Keys(
 
     private fun iso(millis: Long) = Instant.ofEpochMilli(millis).toString()
 
-    /** What the export holds of encryption: public keys, and the space keys wrapped for the account. */
+    /** What the export holds of encryption: public keys, the space keys wrapped for the account, and signatures over and by its keys. */
     @Serializable
-    private data class KeysExport(val devices: List<DeviceKeysView>, val recoveryKey: RecoveryKeyView? = null, val envelopes: List<ExportedEnvelope> = emptyList())
+    private data class KeysExport(
+        val devices: List<DeviceKeysView>,
+        val recoveryKey: RecoveryKeyView? = null,
+        val envelopes: List<ExportedEnvelope> = emptyList(),
+        val signatures: List<ExportedSignature> = emptyList(),
+    )
+
+    /** A signature with the keys it is about. */
+    @Serializable
+    private data class ExportedSignature(val subject: String, val subjectId: String, val signature: KeySignatureView)
 
     /** An envelope with the space it belongs to. */
     @Serializable
@@ -348,7 +487,18 @@ public class Keys(
         /** The longest wrapped key: an ephemeral public key, a nonce, a 32-byte key and a tag, with room to spare. */
         public const val MAX_WRAPPED: Int = 1024
 
+        /**
+         * The bytes a signature over keys is made of: a fixed first line, then the subject's kind
+         * (`device` or `recovery`), its id, its account's id, its encryption key and its
+         * signing key (empty for a recovery key without one), each followed by a line feed, in
+         * UTF-8. The account's id is part of it, so that keys cannot be passed off as another
+         * account's.
+         */
+        public fun signedMessage(subject: String, subjectId: String, accountId: String, encryptionKey: String, signingKey: String?): ByteArray =
+            "kpui-key-signature-v1\n$subject\n$subjectId\n$accountId\n$encryptionKey\n${signingKey.orEmpty()}\n".toByteArray(Charsets.UTF_8)
+
         private val KEY_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
+        private val SIGNATURE = Regex("^[A-Za-z0-9_-]{86}$")
         private val PUBLIC_KEY = Regex("^[A-Za-z0-9_-]{43}$")
         private val BASE64URL = Regex("^[A-Za-z0-9_-]+$")
 

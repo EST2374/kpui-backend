@@ -30,12 +30,28 @@ public data class PhotosConfig(
  * The phone makes its own thumbnails and reads EXIF itself, so it needs none of this, and an
  * encrypted space (B12) never does.
  */
-public class PhotoAnalyzer(private val blobs: Blobs, private val config: PhotosConfig = PhotosConfig()) {
+public class PhotoAnalyzer(
+    private val blobs: Blobs,
+    private val config: PhotosConfig = PhotosConfig(),
+    /** Whether a space is end-to-end encrypted (`Keys.isEncrypted`); the server reads no content there. */
+    private val encrypted: suspend (spaceId: String) -> Boolean = { false },
+) {
     private val permits = Semaphore(config.concurrent)
 
     /** Analyses blob [hash] of [spaceId] for [principal], who must be able to write there. */
     public suspend fun analyze(principal: Principal, spaceId: String, hash: String): PhotoAnalysis {
         blobs.requireWriter(principal, spaceId)
+        if (encrypted(spaceId)) {
+            // Its blobs are ciphertext; one stored in plaintext by mistake is still not the server's to read.
+            throw ProblemException(
+                Problem(
+                    title = "The space is encrypted",
+                    status = 422,
+                    code = PhotoCodes.UNSUPPORTED,
+                    detail = "The space is end-to-end encrypted; its devices make the thumbnails.",
+                ),
+            )
+        }
         val size = blobs.sizeOf(principal, spaceId, hash)
         if (size > config.maxBytes) throw tooLarge("The server reads pictures of at most ${config.maxBytes} bytes.")
         val limits = PictureLimits(maxPixels = config.maxPixels, maxProgressivePixels = config.maxProgressivePixels)

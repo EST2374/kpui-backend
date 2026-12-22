@@ -20,6 +20,17 @@ import io.ktor.server.routing.route
 import java.util.UUID
 
 /**
+ * The largest body of the routes that take envelopes: as many as the contract allows, each with
+ * the longest wrapped key and room for its JSON.
+ */
+public const val KEYS_BODY_LIMIT: Long = Keys.MAX_ENVELOPES * (Keys.MAX_WRAPPED + 256L)
+
+/** Whether [path] is one of the routes that take envelopes (`.../keys`, `.../keys/{key_id}/envelopes`). */
+public fun takesEnvelopes(path: String): Boolean = ENVELOPE_ROUTES.matches(path)
+
+private val ENVELOPE_ROUTES = Regex("^/api/v1/spaces/[^/]+/keys(/[^/]+/envelopes)?$")
+
+/**
  * The routes of the contract's `keys` tag (B12): a device's public keys, the account's recovery
  * key, and the keys of a space with their envelopes. Only devices take part in encryption; an
  * API token may read a space's key state, nothing more.

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.10.1
+  version: 0.10.2
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -1519,6 +1519,8 @@ paths:
         by default above 256 MiB or 250 megapixels, a progressive JPEG above 36 megapixels
         (it is decoded as a whole, where the others are read line by line), and a TIFF whose
         strips or tiles are larger than 64 MiB each; the operator may set the limits lower.
+        In an end-to-end encrypted space the server reads no content, so this is 422
+        `photos.unsupported` there whatever the blob holds; its devices make the thumbnails.
         Needs write access to the space; the thumbnails count against the owner's quota (507).
         Asking again for the same blob gives the same thumbnails.
       responses:

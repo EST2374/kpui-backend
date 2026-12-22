@@ -25,6 +25,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put as httpPut
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
@@ -272,5 +273,31 @@ class PhotosTest {
             val left = Files.walk(uploads.resolve("uploads")).use { paths -> paths.filter { Files.isRegularFile(it) }.toList() }
             assertEquals(emptyList(), left, "copies made for reading are deleted, also after a refusal")
         }
+    }
+
+    @Test
+    fun anEncryptedSpaceGetsNoAnalysis() = serverTest {
+        // The server does not read content there, not even a picture a client stored in plaintext by mistake.
+        val phone = signIn()
+        val space = phone.account.personalSpaceId
+        val picture = upload(phone, TestPictures.jpeg(300, 200))
+        assertEquals(HttpStatusCode.OK, analyze(phone.accessToken, space, picture).status)
+        fun key() = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(java.security.SecureRandom()::nextBytes))
+        client.httpPut("/api/v1/devices/current/keys") {
+            bearerAuth(phone.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"encryption_key":"${key()}","signing_key":"${key()}"}""")
+        }
+        val created = client.post("/api/v1/spaces/$space/keys") {
+            bearerAuth(phone.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"key_id":"k1","envelopes":[{"recipient":"device","recipient_id":"${phone.device.id}","wrapped":"${key()}"}]}""")
+        }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val refused = analyze(phone.accessToken, space, picture)
+        assertEquals(HttpStatusCode.UnprocessableEntity, refused.status)
+        val problem = refused.problem()
+        assertEquals(PhotoCodes.UNSUPPORTED, problem.code)
+        assertTrue("encrypted" in problem.detail.orEmpty(), problem.detail)
     }
 }

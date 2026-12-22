@@ -15,6 +15,7 @@ import dev.kpui.backend.blobs.install
 import java.nio.file.Files
 import java.nio.file.Path
 import dev.kpui.backend.sync.install
+import dev.kpui.backend.sync.takesEnvelopes
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
@@ -30,6 +31,7 @@ import dev.kpui.backend.push.Push
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.push.install
 import dev.kpui.backend.sync.Collections
+import dev.kpui.backend.sync.KEYS_BODY_LIMIT
 import dev.kpui.backend.sync.Keys
 import dev.kpui.backend.sync.PUSH_BODY_LIMIT
 import dev.kpui.backend.sync.Spaces
@@ -86,7 +88,7 @@ public class Services(
     public val blobs: Blobs = Blobs(db, blobStore, uploadsDir, clock, blobsConfig)
 
     /** Thumbnails and EXIF of plaintext pictures (B9). */
-    public val photos: PhotoAnalyzer = PhotoAnalyzer(blobs, photosConfig)
+    public val photos: PhotoAnalyzer = PhotoAnalyzer(blobs, photosConfig, encrypted = { keys.isEncrypted(it) })
 
     /** The sync engine over [collections], with references to [blobs]. */
     public val sync: SyncEngine = SyncEngine(db, collections, clock, blobs)
@@ -147,6 +149,7 @@ public fun Application.kpuiModule(services: Services) {
             when {
                 path == "/api/v1/sync/push" -> PUSH_BODY_LIMIT
                 path.startsWith(UPLOADS_PATH) -> UPLOAD_CHUNK_LIMIT
+                takesEnvelopes(path) -> KEYS_BODY_LIMIT
                 else -> DEFAULT_BODY_LIMIT
             }
         }

@@ -298,9 +298,19 @@ adds the keys (`sync/Keys.kt`), and the server never holds a secret:
 - **Recovery.** The user writes down a recovery secret; its public half is a recipient like a
   device. A new device with no other device at hand opens the recovery envelopes with the
   secret and wraps the keys for itself.
+- **Several devices at once.** Every device that holds a key hears of a new recipient at the
+  same moment and wraps for it; the first envelope stays and the others are told they added
+  nothing. The same holds for a device setting its keys twice, two rotations to one key id and
+  two recovery keys set at once: each is one statement that inserts or does nothing, so that
+  PostgreSQL's concurrent transactions answer as SQLite's single writer does.
+- **Export.** The export holds the account's public keys and every envelope made for its
+  devices and its recovery key (`encryption-keys.json`). With the written-down recovery secret
+  the ciphertext of its spaces in the same export can be opened without the server, which is
+  what makes the export of an encrypted space portable.
 - Content work moves to the clients in an encrypted space: thumbnails, EXIF and search are done
-  on the device (`analyzePhoto` only reads plaintext). D2 (a server-side search index for
-  plaintext spaces) stays open; the server keeps no index today.
+  on the device. `analyzePhoto` answers `photos.unsupported` there before it reads the blob, so
+  that a picture a client stored in plaintext by mistake is not read either. D2 (a server-side
+  search index for plaintext spaces) stays open; the server keeps no index today.
 
 The server then sees who syncs which space when, which devices hold which key, and how large
 things are; that is stated in the privacy page.

@@ -5,6 +5,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Fixed, on PostgreSQL: two devices that changed the same version of an item at the same moment
+  could both be told `applied`, and the first change was lost; or one got a 500 when both made
+  the item. The second now gets the `conflict` it should. SQLite was not affected.
 - B15, second part: the Matrix homeserver for chat. `deploy/compose.matrix.yaml` runs Tuwunel
   2.1.1 beside the server, `deploy/compose.matrix.caddy.yaml` serves it under its own domain:
   sign-in only with the accounts here, no federation, no registration, rooms encrypted by

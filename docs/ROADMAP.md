@@ -202,6 +202,14 @@ collections, and CardDAV against other servers.
 CalDAV for calendars and tasks (VTODO), recurring events and time zones; a kpui calendar app
 uses it, and tasks may move from B3's collection to VTODO if the app wants that.
 
+Status: the server's side is done (the collections `calendars` and `calendar_items`, CalDAV
+below `/dav/`, series and time zones, free and busy times, tokens for calendars only). Open is
+kpui's calendar app, and whether its tasks stay in B3's collection.
+
+- Check: a weekly appointment made in kpui's calendar is on another phone through DAVx⁵ and in
+  Thunderbird at the same hour before and after the clocks change; one occurrence moved there
+  comes back moved, and the others stay.
+
 ### B15 · Chat on Matrix: a homeserver of our own without federation
 
 The server side of kpui's messenger (D1). This repository implements no chat; it runs and

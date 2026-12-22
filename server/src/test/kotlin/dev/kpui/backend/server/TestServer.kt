@@ -15,6 +15,7 @@ import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.photos.PhotosCollections
 import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.oidc.OidcConfig
+import dev.kpui.backend.pim.CalendarsCollections
 import dev.kpui.backend.pim.ContactsCollections
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.sync.Collections
@@ -50,7 +51,7 @@ class ServerTest(
  */
 fun serverTest(
     trustForwardedHeaders: Boolean = false,
-    collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all + ContactsCollections.all),
+    collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all + ContactsCollections.all + CalendarsCollections.all),
     eventsHeartbeat: Duration = 25.seconds,
     blobsConfig: BlobsConfig = BlobsConfig(),
     pushConfig: PushConfig = PushConfig(),

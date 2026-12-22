@@ -1,4 +1,4 @@
-// Contacts over CardDAV (B13); the calendar over CalDAV follows (B14).
+// Contacts over CardDAV (B13) and the calendar over CalDAV (B14).
 plugins {
     id("kpui.kotlin-jvm")
     alias(libs.plugins.kotlin.serialization)

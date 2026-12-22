@@ -1,20 +1,12 @@
 package dev.kpui.backend.server
 
-import dev.kpui.backend.auth.NewApiToken
-import dev.kpui.backend.auth.Roles
-import dev.kpui.backend.auth.SessionView
-import dev.kpui.backend.sync.ChangeBatch
-import dev.kpui.backend.sync.Entity
 import dev.kpui.backend.sync.MutationResult
-import dev.kpui.backend.sync.PushResponse
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -25,16 +17,12 @@ import io.ktor.http.contentType
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.time.Duration
-import java.util.Base64
 import java.util.UUID
 import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,102 +34,12 @@ import kotlin.test.assertTrue
  * Contacts over CardDAV (B13): what DAVx⁵, Thunderbird or an iPhone ask, with their requests
  * written out, and that kpui's apps see the same contacts through the sync engine.
  */
-class CardDavTest {
-    /** A CardDAV client of one account: its username and API token, and where its address books are. */
-    private inner class Client(val test: ServerTest, val username: String, val token: String, val session: SessionView) {
-        val home = "/dav/addressbooks/${session.account.id}/"
-
-        suspend fun send(method: String, path: String, body: String? = null, vararg headers: Pair<String, String>): HttpResponse = test.plainClient.request(path) {
-            this.method = HttpMethod(method)
-            header(HttpHeaders.Authorization, "Basic " + Base64.getEncoder().encodeToString("$username:$token".toByteArray()))
-            headers.forEach { (name, value) -> header(name, value) }
-            if (body != null) setBody(body.toByteArray())
-        }
-
-        suspend fun put(path: String, vcard: String, vararg headers: Pair<String, String>) = send("PUT", path, vcard, HttpHeaders.ContentType to "text/vcard; charset=utf-8", *headers)
-
-        suspend fun propfind(path: String, depth: String, props: String, vararg headers: Pair<String, String>): List<Answer> =
-            answers(send("PROPFIND", path, """<propfind xmlns="DAV:" xmlns:C="$CARD" xmlns:CS="http://calendarserver.org/ns/"><prop>$props</prop></propfind>""", "Depth" to depth, *headers))
-
-        /** The address of the only address book, or of the one named [name]. */
-        suspend fun book(name: String = "Contacts"): String = propfind(home, "1", "<displayname/>").single { it.text("displayname") == name }.href
-
-        suspend fun sync(book: String, token: String, more: String = "", props: String = "<getetag/>"): HttpResponse =
-            send("REPORT", book, """<sync-collection xmlns="DAV:" xmlns:C="$CARD"><sync-token>$token</sync-token><sync-level>1</sync-level>$more<prop>$props</prop></sync-collection>""")
-
-        /** What a mutation over the sync engine, as kpui's apps make it, answers. */
-        suspend fun push(id: String, baseRev: String, payload: String?, collection: String = "contacts", space: String = session.account.personalSpaceId): MutationResult = test.client.post("/api/v1/sync/push") {
-            bearerAuth(session.accessToken)
-            contentType(ContentType.Application.Json)
-            val change = if (payload == null) """"op":"delete"""" else """"op":"put","payload":$payload"""
-            setBody("""{"mutations":[{"mutation_id":"${UUID.randomUUID()}","space_id":"$space","collection":"$collection","id":"$id","base_rev":$baseRev,$change}]}""")
-        }.body<PushResponse>().results.single()
-
-        suspend fun entities(collection: String): List<Entity> =
-            test.client.get("/api/v1/sync/changes?collections=$collection") { bearerAuth(session.accessToken) }.body<ChangeBatch>().changes
-    }
-
-    /** One `response` of a multistatus: its address, its status if it has one, and the properties that were found. */
-    private class Answer(element: Element) {
-        val href: String = element.first("href")!!.textContent
-        val status: String? = element.children().firstOrNull { it.localName == "status" }?.textContent
-        private val stats = element.children().filter { it.localName == "propstat" }
-        val found = props("200")
-        val missing = props("404").map { it.localName }
-
-        private fun props(status: String) = stats.filter { status in it.first("status")!!.textContent }.flatMap { it.first("prop")!!.children() }
-
-        fun prop(name: String): Element = found.firstOrNull { it.localName == name } ?: error("$href has no $name")
-
-        fun text(name: String): String? = found.firstOrNull { it.localName == name }?.textContent
-    }
-
-    private suspend fun document(response: HttpResponse): Element {
-        val text = response.bodyAsText()
-        assertTrue(response.status.value in listOf(207, 403, 415), "${response.status}: $text")
-        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-        return factory.newDocumentBuilder().parse(ByteArrayInputStream(text.toByteArray())).documentElement
-    }
-
-    private suspend fun answers(response: HttpResponse): List<Answer> {
-        assertEquals(HttpStatusCode.MultiStatus, response.status, response.bodyAsText())
-        return document(response).children().filter { it.localName == "response" }.map(::Answer)
-    }
-
-    private suspend fun syncToken(response: HttpResponse): String = document(response).children().single { it.localName == "sync-token" }.textContent
-
-    /** The name of the condition an error names. */
-    private suspend fun condition(response: HttpResponse): String {
-        assertEquals("error", document(response).localName)
-        return document(response).children().first().localName
-    }
-
-    private suspend fun ServerTest.signIn(username: String): SessionView {
-        if (services.auth.findAccount(username) == null) services.auth.createAccount(username, username, "$username-password", Roles.MEMBER)
-        return client.post("/api/v1/auth/login") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"username":"$username","password":"$username-password","device":{"name":"Phone","platform":"android"}}""")
-        }.body()
-    }
-
-    private suspend fun ServerTest.token(session: SessionView, username: String, scopes: String): String = client.post("/api/v1/tokens") {
-        bearerAuth(session.accessToken)
-        contentType(ContentType.Application.Json)
-        setBody("""{"name":"Contacts","scopes":$scopes,"expires_in_days":365,"password":"$username-password"}""")
-    }.body<NewApiToken>().token
-
-    private suspend fun ServerTest.cardDav(username: String = "alice", scopes: String = """["contacts:read","contacts:write"]"""): Client {
-        val session = signIn(username)
-        return Client(this, username, token(session, username, scopes), session)
-    }
-
+class CardDavTest : DavFixture("addressbooks", CARD, "text/vcard", "Contacts", "contacts", "contacts") {
     private fun vcard(uid: String, name: String, more: String = "") = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:$uid\r\nFN:$name\r\nN:$name;;;;\r\n${more}END:VCARD\r\n"
-
-    private fun quoted(text: String) = JsonPrimitive(text).toString()
 
     @Test
     fun aClientFindsTheAddressBookFromTheServersNameAlone() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val start = plainClient.config { followRedirects = false }.request("/.well-known/carddav") { method = HttpMethod("PROPFIND") }
         assertEquals(HttpStatusCode.MovedPermanently, start.status)
         val root = dav.propfind(start.headers[HttpHeaders.Location]!!, "0", "<current-user-principal/><resourcetype/>").single()
@@ -166,7 +64,7 @@ class CardDavTest {
 
     @Test
     fun onlyATokenForContactsSignsIn() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val none = plainClient.request("/dav/") { method = HttpMethod("PROPFIND") }
         assertEquals(HttpStatusCode.Unauthorized, none.status)
         assertTrue(none.headers[HttpHeaders.WWWAuthenticate]!!.startsWith("Basic realm="))
@@ -185,7 +83,7 @@ class CardDavTest {
 
     @Test
     fun aContactIsMadeReadChangedAndDeleted() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val address = dav.book() + "anna%20m.vcf"
         val anna = vcard("anna", "Anna & Müller <privat>", "NOTE:eins\\, zwei\r\n  weiter\r\nX-UNKNOWN;X-Y=1:bleibt\r\n")
         val made = dav.put(address, anna, HttpHeaders.IfNoneMatch to "*")
@@ -220,7 +118,7 @@ class CardDavTest {
 
     @Test
     fun aClientLearnsWhatChangedAndNothingElse() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         for (name in listOf("a", "b", "c")) dav.put("$book$name.vcf", vcard(name, name))
         val first = dav.sync(book, "")
@@ -264,7 +162,7 @@ class CardDavTest {
 
     @Test
     fun anOldTokenStartsAnewOnceTheDeletionsAreForgotten() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         dav.put("${book}a.vcf", vcard("a", "a"))
         val old = syncToken(dav.sync(book, ""))
@@ -275,12 +173,12 @@ class CardDavTest {
         assertEquals("valid-sync-token", condition(dav.sync(book, old)))
         assertEquals(emptyList(), answers(dav.sync(book, fresh)))
         assertEquals(emptyList(), answers(dav.sync(book, "")))
-        assertFalse("contacts-removed.json" in services.addressBooks.exportFiles(UUID.fromString(dav.session.account.id)))
+        assertFalse("dav-removed.json" in services.dav.exportFiles(UUID.fromString(dav.session.account.id)))
     }
 
     @Test
     fun reportsFindContactsByAddressAndByName() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         dav.put("${book}a%2Bb.vcf", vcard("a", "Anna Müller"))
         dav.put("${book}b.vcf", vcard("b", "Bert"))
@@ -308,7 +206,7 @@ class CardDavTest {
 
     @Test
     fun whatCannotBeStoredIsRefusedWithItsReason() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         dav.put("${book}a.vcf", vcard("a", "a"))
         assertEquals("no-uid-conflict", condition(dav.put("${book}b.vcf", vcard("a", "b"))))
@@ -335,7 +233,7 @@ class CardDavTest {
 
     @Test
     fun unknownPropertiesAreNamedUnlessTheClientDoesNotCare() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val ask = """<displayname/><x:color xmlns:x="urn:x&amp;y"/><getetag/>"""
         assertEquals(listOf("color", "getetag"), dav.propfind(dav.book(), "0", ask).single().missing)
         val minimal = dav.propfind(dav.book(), "0", ask, "Prefer" to "return=minimal").single()
@@ -351,7 +249,7 @@ class CardDavTest {
 
     @Test
     fun addressBooksAreMadeRenamedAndDeleted() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         dav.book()
         val club = "${dav.home}club/"
         fun body(type: String) = """<mkcol xmlns="DAV:" xmlns:C="$CARD"><set><prop><resourcetype><collection/>$type</resourcetype><displayname>Verein</displayname>
@@ -380,7 +278,7 @@ class CardDavTest {
 
     @Test
     fun appsAndClientsSeeTheSameContacts() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         val bookId = dav.entities("address_books").single().id
         dav.put("${book}anna.vcf", vcard("anna", "Anna"))
@@ -423,7 +321,7 @@ class CardDavTest {
 
     @Test
     fun twoClientsMakingTheSameContactAtOnceMakeOne() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val address = dav.book() + "a.vcf"
         repeat(20) {
             val statuses = coroutineScope {
@@ -438,9 +336,9 @@ class CardDavTest {
 
     @Test
     fun sharedAddressBooksAreThereForTheirMembersOnly() = serverTest {
-        val alice = cardDav()
-        val bob = cardDav("bob")
-        val eve = cardDav("eve")
+        val alice = dav()
+        val bob = dav("bob")
+        val eve = dav("eve")
         val space = client.post("/api/v1/spaces") {
             bearerAuth(alice.session.accessToken)
             contentType(ContentType.Application.Json)
@@ -485,7 +383,7 @@ class CardDavTest {
         val reader = Client(this, "alice", token(session, "alice", """["contacts:read"]"""), session)
         // It does not even make the first address book.
         assertEquals(1, reader.propfind(reader.home, "1", "<displayname/>").size)
-        val writer = cardDav()
+        val writer = dav()
         val book = writer.book()
         writer.put("${book}a.vcf", vcard("a", "a"))
         assertEquals(HttpStatusCode.OK, reader.send("GET", "${book}a.vcf").status)
@@ -498,7 +396,7 @@ class CardDavTest {
 
     @Test
     fun theExportHasContactsAndErasingTheAccountTakesThemAlong() = serverTest {
-        val dav = cardDav()
+        val dav = dav()
         val book = dav.book()
         dav.put("${book}anna.vcf", vcard("anna", "Anna"))
         dav.put("${book}bert.vcf", vcard("bert", "Bert"))
@@ -508,7 +406,7 @@ class CardDavTest {
             generateSequence { input.nextEntry }.associate { it.name to input.readBytes().decodeToString() }
         }
         assertTrue("FN:Anna" in files.getValue("entities/${dav.session.account.personalSpaceId}.json"))
-        assertTrue("bert.vcf" in files.getValue("contacts-removed.json"))
+        assertTrue("bert.vcf" in files.getValue("dav-removed.json"))
 
         services.privacy.erase(services.auth.authenticate(dav.session.accessToken), "alice-password")
         db.read { connection ->
@@ -521,9 +419,5 @@ class CardDavTest {
 
     private companion object {
         const val CARD = "urn:ietf:params:xml:ns:carddav"
-
-        fun Element.children(): List<Element> = generateSequence(firstChild) { it.nextSibling }.filterIsInstance<Element>().toList()
-
-        fun Element.first(name: String): Element? = children().firstOrNull { it.localName == name }
     }
 }

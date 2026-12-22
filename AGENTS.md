@@ -18,7 +18,8 @@ recovery keys, space keys wrapped per recipient, encrypted-only spaces, rotation
 is gone, and device verification (signatures over keys); what is left of it is on the devices
 (kpui). B15 (chat on Matrix) has its server part: the OpenID Connect provider, the homeserver's
 Compose files, Matrix names and their erasure; what is left is kpui's messenger. B13 (contacts)
-has its server part, CardDAV included; what is left is kpui's Contacts app. Next are B4 (the first slice, in
+has its server part, CardDAV included; what is left is kpui's Contacts app. B14 (calendar) has
+its server part, CalDAV included; what is left is a calendar app in kpui. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
@@ -71,7 +72,7 @@ chat/              the Matrix homeserver beside the server: its address, names, 
 feedback/          the apps' feedback form for people without a GitHub account: reports become issues
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
-pim/               contacts: the address_books and contacts collections, and CardDAV over them (B13)
+pim/               contacts and calendar: their collections, CardDAV and CalDAV over them   (B13, B14)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
 deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3, ntfy, Matrix), the smoke test, backup and restore
@@ -92,8 +93,9 @@ continue without a named item, take the first open one whose dependencies have l
   Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`). Route tests
   use `serverTest { }` (in `server`'s tests), whose `client` fails on any response outside the
   contract; `ContractCoverageTest` checks that served routes and the contract agree, with
-  `api/not-implemented.txt` for what is still to come. CardDAV below `/dav/` is the one
-  exception: its contract is RFC 6352, and `CardDavTest` holds it to that with a plain client.
+  `api/not-implemented.txt` for what is still to come. CardDAV and CalDAV below `/dav/` are the
+  one exception: their contracts are RFC 6352 and RFC 4791, and `CardDavTest` and `CalDavTest`
+  hold them to those with a plain client.
 - **One sync engine.** Every type of user data that apps keep offline is a collection of the
   sync engine (`sync/`), not a set of CRUD routes of its own. A module defines its collections
   (name, payload schema, size limits) and the server-side work it does on them; it never

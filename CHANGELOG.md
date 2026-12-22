@@ -5,6 +5,15 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B14, the server's side: calendars over CalDAV, for the same clients as contacts. Two new
+  collections, `calendars` and `calendar_items` (an event, a series or a task is its iCalendar
+  text, kept as it was written); below `/dav/calendars/`, found through `/.well-known/caldav`:
+  making calendars with colour, order, time zone and kinds, searching by time with every rule of
+  RFC 5545 and any time zone, series written out (`expand`), free and busy times, and everything
+  that address books have. Clients sign in with an API token with the new scopes `calendar:read`
+  and `calendar:write`; one token may open contacts and calendars. The export's list of deleted
+  addresses covers both and is now `dav-removed.json`. No new dependency, no migration. Contract
+  0.16.0: the two scopes, `CalendarPayload`, `CalendarItemPayload`.
 - B13, the server's side: contacts over CardDAV, for DAVx⁵, iPhones, Thunderbird and every other
   client, from the same entities that kpui's apps sync. Two new collections, `address_books` and
   `contacts` (a contact is its vCard 3.0, kept as it was written); below `/dav/`, found from the
@@ -13,7 +22,7 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   shared spaces are there with the member's role; end-to-end encrypted spaces have none. Clients
   sign in with the username and an API token with the new scopes `contacts:read` and
   `contacts:write`, which open nothing else; the account's password is refused. The export lists
-  the addresses of deleted contacts (`contacts-removed.json`). New module `pim`, migration
+  the addresses of deleted contacts. New module `pim`, migration
   `V15__dav`, no new dependency. Contract 0.15.0: the two scopes, `AddressBookPayload`,
   `ContactPayload`, `ResourceName`.
 - Fixed, on PostgreSQL: two devices that changed the same version of an item at the same moment

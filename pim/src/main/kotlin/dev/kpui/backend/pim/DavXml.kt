@@ -11,14 +11,18 @@ import java.io.ByteArrayInputStream
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** The name of an XML element: WebDAV's own, CardDAV's, or one a client made up. */
+/** The name of an XML element: WebDAV's own, CardDAV's or CalDAV's, or one a client made up. */
 internal data class Name(val namespace: String, val local: String)
 
 internal const val DAV = "DAV:"
 internal const val CARD = "urn:ietf:params:xml:ns:carddav"
+internal const val CAL = "urn:ietf:params:xml:ns:caldav"
 
 /** Apple's extensions, of which every client reads `getctag`. */
 internal const val CALENDAR_SERVER = "http://calendarserver.org/ns/"
+
+/** Apple's for how a calendar looks, which DAVx⁵ and Thunderbird use as well. */
+internal const val ICAL = "http://apple.com/ns/ical/"
 
 /**
  * The root element of a request's XML [body], or null if there is none. A document type is
@@ -62,7 +66,7 @@ internal val Element.elements: List<Element>
 /** The first child [local] of [namespace]. */
 internal fun Element.child(namespace: String, local: String): Element? = elements.firstOrNull { it.name == Name(namespace, local) }
 
-/** Writes XML with the three namespaces of CardDAV declared at the root as `D`, `C` and `CS`. */
+/** Writes XML with the namespaces that the server uses declared at the root. */
 internal class XmlWriter(private val out: Appendable) {
     /** The document's root element [name] with what [content] writes. */
     fun root(name: Name, content: XmlWriter.() -> Unit) {
@@ -102,7 +106,7 @@ internal class XmlWriter(private val out: Appendable) {
 
     /**
      * [text] as character data. A carriage return is written as a reference, since a parser
-     * turns a bare one into a line feed and the vCard would not be the one that was stored.
+     * turns a bare one into a line feed and the text would not be the one that was stored.
      */
     fun text(text: String) {
         for (c in text) {
@@ -126,6 +130,6 @@ internal class XmlWriter(private val out: Appendable) {
     }
 
     private companion object {
-        val PREFIXES = mapOf(DAV to "D", CARD to "C", CALENDAR_SERVER to "CS")
+        val PREFIXES = mapOf(DAV to "D", CARD to "C", CAL to "CAL", CALENDAR_SERVER to "CS", ICAL to "I")
     }
 }

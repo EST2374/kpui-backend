@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.15.0
+  version: 0.16.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -20,12 +20,13 @@ info:
     QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
     a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
-    `address_books` and `contacts` (B13).
+    `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14).
 
-    Contacts are also served over CardDAV (RFC 6352) for every other app, from the same
-    entities: `/.well-known/carddav` leads there, and a client signs in with the username and an
-    API token (`contacts:read`, `contacts:write`) as the password. Those routes, below `/dav/`,
-    are the standards' and not described here.
+    Contacts are also served over CardDAV (RFC 6352) and calendars over CalDAV (RFC 4791) for
+    every other app, from the same entities: `/.well-known/carddav` and `/.well-known/caldav`
+    lead there, and a client signs in with the username and an API token (`contacts:read`,
+    `contacts:write`, `calendar:read`, `calendar:write`) as the password. Those routes, below
+    `/dav/`, are the standards' and not described here.
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -98,7 +99,8 @@ tags:
       and an expiry of at most a year. A token is sent like an access token
       (`Authorization: Bearer kpui_pat_...`). It may read and change data as its scopes allow
       (`sync:read`: changes, the events stream, spaces, blobs; `sync:write`: pushing changes and
-      uploading blobs; `contacts:read` and `contacts:write`: contacts over CardDAV, where the
+      uploading blobs; `contacts:read` and `contacts:write`: contacts over CardDAV,
+      `calendar:read` and `calendar:write`: calendars over CalDAV, where the
       token is the password beside the username) and read the account, but nothing else: the account, its devices, its
       tokens, push, export and erasure, and managing spaces need a device. Anything else is a
       403 with `auth.scope_missing`.
@@ -3140,8 +3142,9 @@ components:
         `sync:read`: changes, the events stream, spaces, blobs. `sync:write`: pushing changes
         and uploading blobs. `contacts:read`: address books and contacts over CardDAV, and
         nothing else. `contacts:write`: changing them there; a client that syncs both ways
-        needs both.
-      enum: ["sync:read", "sync:write", "contacts:read", "contacts:write"]
+        needs both. `calendar:read` and `calendar:write`: the same for calendars with their
+        events and tasks over CalDAV.
+      enum: ["sync:read", "sync:write", "contacts:read", "contacts:write", "calendar:read", "calendar:write"]
     ApiTokenCreate:
       type: object
       required: [name, scopes, expires_in_days, password]
@@ -3255,10 +3258,11 @@ components:
       description: |
         A collection of the sync engine. Known: `notes`, `note_folders`, `tasks`,
         `task_lists`, `files`, `folders`, `photos`, `albums`, `album_photos`, `address_books`,
-        `contacts`. The payload schema of each is `NotePayload`, `NoteFolderPayload`,
-        `TaskPayload`, `TaskListPayload`, `FilePayload`, `FolderPayload`, `PhotoPayload`,
-        `AlbumPayload`, `AlbumPhotoPayload`, `AddressBookPayload` and `ContactPayload`. More come with later roadmap items; clients skip entities of
-        collections they do not know.
+        `contacts`, `calendars`, `calendar_items`. The payload schema of each is `NotePayload`,
+        `NoteFolderPayload`, `TaskPayload`, `TaskListPayload`, `FilePayload`, `FolderPayload`,
+        `PhotoPayload`, `AlbumPayload`, `AlbumPhotoPayload`, `AddressBookPayload`,
+        `ContactPayload`, `CalendarPayload` and `CalendarItemPayload`. More come with later
+        roadmap items; clients skip entities of collections they do not know.
     PayloadFormat:
       type: string
       description: |
@@ -3690,9 +3694,9 @@ components:
       maxLength: 255
       pattern: "^(?!\\.{1,2}$)[^/\\u0000-\\u001f\\u007f]+$"
       description: |
-        The last part of the item's address for CardDAV clients. The server sets it when such a
+        The last part of the item's address for CardDAV and CalDAV clients. The server sets it when such a
         client makes the item; without it the address ends with the item's id (and `.vcf` for a
-        contact). Clients of this API keep it as it is and do not set it on new items.
+        contact, `.ics` for a calendar item). Clients of this API keep it as it is and do not set it on new items.
     AddressBookPayload:
       type: object
       description: |
@@ -3745,6 +3749,90 @@ components:
             server refuses anything else (`sync.payload_invalid`), as well as characters that
             XML cannot carry, since a CardDAV client could never read such a contact. The
             `UID` should be unique in an address book; over CardDAV it has to be.
+        resource_name:
+          $ref: "#/components/schemas/ResourceName"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+
+    CalendarPayload:
+      type: object
+      description: |
+        Collection `calendars` (B14), at most 16 KiB. Merge rule: every field by `field_clock`;
+        a deletion wins over an edit.
+
+        The first calendar of an account is in its personal space and has a fixed id, the
+        UUIDv5 (RFC 9562) of the name `calendars` in the namespace of the space's id, as for
+        `AddressBookPayload`, and is deleted in the same way: its items first, then it.
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$"
+        description:
+          type: string
+          maxLength: 1000
+          pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$"
+        color:
+          type: string
+          maxLength: 7
+          pattern: "^#[0-9A-Fa-f]{6}$"
+          description: Red, green and blue; without it an app picks one.
+        order:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: The place of the calendar in a list, the lowest first.
+        time_zone:
+          type: string
+          maxLength: 64
+          pattern: "^[A-Za-z0-9_+/-]+$"
+          description: |
+            The IANA name of the time zone (`Europe/Vienna`) in which whole days and times
+            without a zone are read when the server looks for events by time. UTC without it,
+            and where the server does not know the name.
+        components:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items:
+            type: string
+            enum: [VEVENT, VTODO]
+          description: |
+            What the calendar is for: events, tasks, or without this field both. Over CalDAV the
+            server refuses anything else; clients of this API do not put it there.
+        resource_name:
+          $ref: "#/components/schemas/ResourceName"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    CalendarItemPayload:
+      type: object
+      description: |
+        Collection `calendar_items` (B14), at most 1 MiB as UTF-8 JSON: an event or a task. A
+        series with all its changed occurrences is one item. An item whose calendar is gone is
+        shown by no CalDAV client; kpui's apps show it in the first one.
+
+        Merge rule: a client that still has the version it started from merges the iCalendar
+        object component by component and property by property, an occurrence being known by its
+        `RECURRENCE-ID`; where both changed the same property, and without that version, the
+        whole object goes by `field_clock`, as every other field does. A deletion wins over an
+        edit made without knowing of it.
+      required: [calendar_id, icalendar]
+      properties:
+        calendar_id:
+          $ref: "#/components/schemas/Id"
+        icalendar:
+          type: string
+          maxLength: 1000000
+          pattern: "^[Bb][Ee][Gg][Ii][Nn]:"
+          description: |
+            One iCalendar object of version 2.0 (RFC 5545) as RFC 4791 (4.1) wants it stored:
+            events or tasks (not both) that share one `UID` of at most 255 characters, the
+            series itself at most once, the time zones they use, and no `METHOD`. It is kept as
+            the app that saved it wrote it, and clients keep what they do not know. The server
+            refuses anything else (`sync.payload_invalid`), as well as characters that XML
+            cannot carry. The `UID` should be unique in a calendar; over CalDAV it has to be.
         resource_name:
           $ref: "#/components/schemas/ResourceName"
         field_clock:

@@ -427,8 +427,9 @@ things are; that is stated in the privacy page.
 
 Contacts and calendar speak CardDAV and CalDAV (RFC 6352, RFC 4791), so DAVx⁵, Thunderbird,
 GNOME and the kpui apps all work, and kpui's apps also work with Nextcloud or an EU provider.
-The server implements DAV itself on top of its store (D3 in the roadmap). Contacts are done
-(B13, module `pim`); the calendar follows (B14).
+The server implements DAV itself on top of its store (D3 in the roadmap), in the module `pim`:
+contacts (B13) and the calendar (B14). What follows is said of contacts and holds for calendars
+too, whose own parts come after it.
 
 - **One store, two ways in.** An address book and a contact are entities of the collections
   `address_books` and `contacts`. kpui's apps sync them like notes; everyone else uses CardDAV,
@@ -459,6 +460,30 @@ The server implements DAV itself on top of its store (D3 in the roadmap). Contac
   kpui's apps sync the contacts in them as ciphertext.
 - **Left out**: vCard 4.0 (a client is told what is taken, and every one speaks 3.0), `COPY`,
   `MOVE` and locks, which address book clients do not need, and the directory of other users.
+
+### The calendar (B14)
+
+- **An item is its iCalendar text** in `calendar_items`: one event or task, a series with its
+  changed occurrences and its time zones being one. `calendars` holds what is about the whole
+  calendar: name, colour, order, time zone, and whether it takes events, tasks or both.
+  Addresses are `/dav/calendars/<account>/<calendar>/<item>`, tokens have `calendar:read` and
+  `calendar:write`. `DavKind` names what differs from address books; the store and the
+  requests are the same code.
+- **When an occurrence is** has to be worked out, since clients ask for a week (`time-range`)
+  and a series has only its rule. `RecurrenceRule` does all of RFC 5545's rules in local time
+  and starts near the week asked for, not at a series' first day years ago; `Occurrences`
+  applies the changed, left out and added ones. A rule that asks for too much (every second of a
+  year) is given up after 50,000 steps and counts as found, so no text can keep the server busy.
+- **Time zones** are those of the JDK where the name is IANA's, also behind a program's prefix;
+  Outlook's own names are read from the object's `VTIMEZONE`. A whole day or a time without a
+  zone is read in the zone of the query, else of the calendar, else in UTC.
+- **Searching reads every item** of a calendar: there is no table of dates to keep true, which
+  would have to end somewhere for a series without an end. 5,000 events take about 0.2 s, and
+  clients that sync by token never search.
+- **Left out**: invitations by the server (RFC 6638; the calendar app sends mail itself, as with
+  every plain CalDAV server), journals, attachments kept apart from their event, searching by when
+  an alarm rings, and answers with only parts of an event, for which a client gets the whole.
+  `calendar-timezone` can be set but is given out by its name only (`calendar-timezone-id`, RFC 7809).
 
 ## Chat
 

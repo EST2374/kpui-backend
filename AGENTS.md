@@ -32,6 +32,7 @@ contract is served; `api/not-implemented.txt` lists those of later items as they
 | The same on PostgreSQL (starts one with Testcontainers, needs Docker) | `./gradlew verify -Pdb=postgres` |
 | One test class | `./gradlew :db:test --tests 'dev.kpui.backend.db.DatabaseTest'` |
 | Run the server on SQLite in `./data` (localhost only, readable logs, accounts `alice` and `bob` from `dev/seed.conf`) | `./gradlew :server:run --args="--dev"` |
+| The server on your own computer with a menu entry, a phone over USB and the live view (`docs/DEPLOYMENT.md`, "On a laptop") | `scripts/laptop.sh install`, then `~/.local/share/kpui-backend/laptop.sh start --open` (`stop`, `status`, `logs`) |
 | Make an account or an invite on the configured database | `kpui-backend admin create-user <username> <display name> [--admin]` (password on stdin) / `kpui-backend admin invite [--admin]`; from the repository `./gradlew :server:run --args="--dev admin invite"` |
 | Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
 | The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
@@ -73,9 +74,11 @@ feedback/          the apps' feedback form for people without a GitHub account: 
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
 pim/               contacts and calendar: their collections, CardDAV and CalDAV over them   (B13, B14)
-server/            the Ktor application: configuration, problems, request logs, health, wiring, main
+server/            the Ktor application: configuration, problems, request logs, health, wiring, main,
+                   and the live view (its page is in resources/live, plain HTML, CSS and JavaScript)
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
 deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3, ntfy, Matrix), the smoke test, backup and restore
+scripts/           laptop.sh (the server for one user, without Docker), the backlog's issues
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
 docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh

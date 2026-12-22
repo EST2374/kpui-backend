@@ -14,6 +14,9 @@ docker compose -f deploy/compose.yaml up --build
 curl localhost:8080/readyz
 ```
 
+On a Linux computer without Docker, with a page that shows what the server does:
+`scripts/laptop.sh install` (see "On a laptop" in the deployment guide).
+
 - [docs/architecture.md](docs/architecture.md): the stack, the modules, authentication and the
   sync engine.
 - [docs/ROADMAP.md](docs/ROADMAP.md): the items, in vertical slices with the kpui apps.

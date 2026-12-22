@@ -582,6 +582,12 @@ mail.
   without authentication and without details.
 - Logs are JSON lines: time, level, request id, route template, status, duration, account id.
   Never bodies, tokens, passwords or full IP addresses.
+- The live view (`server/LiveView.kt`, off by default): `/live`, a page of static files in the
+  program, and two routes for admins, the server's state and a stream of the requests answered
+  (from a ring of 200 in memory, fed by the same plugin as the log). For everything else the page
+  is an ordinary client: it signs in as a device, pulls changes and listens to the events stream,
+  so an admin sees there only what the own account may read. Its Content-Security-Policy allows
+  nothing but its own files, and what people wrote enters it as text only.
 - Backups: SQLite with its online backup (`VACUUM INTO`), PostgreSQL with `pg_dump`, then the
   blobs (content-addressed, so a copy taken after the database dump is consistent with it).
   A restore changes the server's `epoch`, so that every client resyncs. Encrypted off-site

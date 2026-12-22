@@ -5,6 +5,15 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- The live view: with `kpui.live-view.enabled` (`KPUI_LIVE_VIEW`; off by default) an admin can
+  watch the server at `/live`: the requests as they are answered, the own devices and which are
+  connected, the own notes and other items as they arrive. Of other accounts it shows only that
+  they asked for something. The requests are kept in memory only, the last 200. Contract 0.17.0:
+  `getServerStatus`, `streamRequests`, the code `auth.admin_required`.
+- The events stream sends its first keep-alive when it opens instead of after 25 seconds, so that
+  a client learns at once that it is connected.
+- `scripts/laptop.sh`: the server on a Linux computer without Docker, with a menu entry that starts
+  it and opens the live view, and for a phone on a USB cable.
 - B14, the server's side: calendars over CalDAV, for the same clients as contacts. Two new
   collections, `calendars` and `calendar_items` (an event, a series or a task is its iCalendar
   text, kept as it was written); below `/dav/calendars/`, found through `/.well-known/caldav`:

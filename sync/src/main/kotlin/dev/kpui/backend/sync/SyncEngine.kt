@@ -78,6 +78,9 @@ public class SyncEngine(
     /** Whether the device session [sessionId] has an events stream open, as far as the server can tell. */
     public fun hasOpenStream(sessionId: String): Boolean = streams.containsKey(sessionId)
 
+    /** The device sessions (and API tokens) with an events stream open. */
+    public fun openStreams(): Set<String> = streams.keys.toSet()
+
     /** Counts the events stream of [sessionId] for [hasOpenStream] while [block] serves it. */
     internal suspend fun <T> streaming(sessionId: String, block: suspend () -> T): T {
         streams.merge(sessionId, 1, Int::plus)

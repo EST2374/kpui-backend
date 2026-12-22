@@ -1,5 +1,6 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.principalOrNull
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.hooks.ResponseSent
 import io.ktor.server.plugins.callid.callId
@@ -15,10 +16,11 @@ private val logged = AttributeKey<Unit>("kpui.logged")
 /**
  * One log line per request: the request id, the method, the route's path template, the status
  * and the duration. Never the path itself, the query, headers, bodies or the client's address
- * (docs/PRIVACY.md, rule 4).
+ * (docs/PRIVACY.md, rule 4). The live view gets the same, when it is on, and whose request it was.
  */
-internal val RequestLogging = createApplicationPlugin("RequestLogging") {
+internal val RequestLogging = createApplicationPlugin("RequestLogging", ::RequestLoggingConfig) {
     val log = LoggerFactory.getLogger("dev.kpui.backend.requests")
+    val live = pluginConfig.live
 
     application.monitor.subscribe(RoutingRoot.RoutingCallStarted) { call ->
         call.attributes.put(template, pathTemplate(call.route))
@@ -29,12 +31,21 @@ internal val RequestLogging = createApplicationPlugin("RequestLogging") {
         if (call.attributes.contains(logged)) return@on
         call.attributes.put(logged, Unit)
         val millis = (System.nanoTime() - call.attributes[started]) / 1_000_000.0
+        val method = call.request.httpMethod.value
+        val route = call.attributes.getOrNull(template) ?: "unmatched"
+        val status = call.response.status()?.value
         log.atInfo()
             .addKeyValue("request_id", call.callId)
-            .addKeyValue("method", call.request.httpMethod.value)
-            .addKeyValue("route", call.attributes.getOrNull(template) ?: "unmatched")
-            .addKeyValue("status", call.response.status()?.value)
+            .addKeyValue("method", method)
+            .addKeyValue("route", route)
+            .addKeyValue("status", status)
             .addKeyValue("duration_ms", "%.1f".format(millis))
             .log("request")
+        live?.answered(method, route, status ?: 0, millis, call.principalOrNull)
     }
+}
+
+internal class RequestLoggingConfig {
+    /** Is told of every answered request, or null while the live view is off. */
+    var live: LiveView? = null
 }

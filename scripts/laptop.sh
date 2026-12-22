@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# kpui-backend on the computer in front of you, for trying the apps against a server of your own
+# and watching what happens (docs/DEPLOYMENT.md, "On a laptop"). It answers this computer only,
+# and a phone on a USB cable. No Docker, no domain, no root; needs Linux with systemd and Java 21.
+#
+#   scripts/laptop.sh install     build it, install it for this user with a menu entry "kpui Server"
+#   ... start [--open]            start it, let attached phones reach it; --open shows the live view
+#   ... phone                     let phones attached since then reach it
+#   ... status | logs             how it is, and what it writes
+#   ... stop                      stop it; what is stored stays
+#   ... uninstall                 remove the program and the menu entry; what is stored stays
+#
+# --no-phone with `start` leaves attached phones alone.
+set -euo pipefail
+
+unit="kpui-backend"
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+home="$data_home/kpui-backend"
+unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.service"
+entry="$data_home/applications/dev.kpui.server.desktop"
+settings="$home/server.env"
+
+say() { printf '%s\n' "$*"; }
+
+fail() {
+  printf '%s\n' "$*" >&2
+  # Started from the menu there is no terminal to read this in.
+  if [[ ! -t 2 ]] && command -v notify-send >/dev/null; then notify-send "kpui Server" "$*" || true; fi
+  exit 1
+}
+
+port() {
+  local set=""
+  [[ -f "$settings" ]] && set="$(sed -n 's/^KPUI_HTTP_PORT=\([0-9]\{1,5\}\)[[:space:]]*$/\1/p' "$settings" | tail -n 1)"
+  printf '%s' "${set:-8080}"
+}
+
+is_running() { systemctl --user --quiet is-active "$unit"; }
+
+# The home of a Java 21 or newer: JAVA_HOME, the one on the path, or one that Gradle fetched.
+java_home() {
+  local java major
+  for java in "${JAVA_HOME:-/none}/bin/java" "$(command -v java || true)" /usr/lib/jvm/*/bin/java "$HOME"/.gradle/jdks/*/bin/java; do
+    [[ -x "$java" ]] || continue
+    major="$("$java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')"
+    if [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 21)); then
+      java="$(readlink -f "$java")"
+      printf '%s' "${java%/bin/java}"
+      return
+    fi
+  done
+  return 1
+}
+
+adb_program() {
+  local adb
+  for adb in "$(command -v adb || true)" "${ANDROID_HOME:-/none}/platform-tools/adb" "$HOME/Android/Sdk/platform-tools/adb"; do
+    if [[ -x "$adb" ]]; then
+      printf '%s' "$adb"
+      return
+    fi
+  done
+  return 1
+}
+
+# Makes localhost:<port> on every attached phone lead here, over the cable. Android's apps may
+# speak plain HTTP to localhost only, and nothing of it passes a network.
+reach_phones() {
+  local adb serial found=0
+  adb="$(adb_program)" || { say "No adb found: a phone cannot reach the server over USB."; return; }
+  while read -r serial; do
+    if "$adb" -s "$serial" reverse "tcp:$(port)" "tcp:$(port)" >/dev/null; then
+      found=1
+      say "The phone $serial reaches the server at localhost:$(port)."
+    fi
+  done < <("$adb" devices | sed -n 's/\tdevice$//p')
+  ((found)) || say "No phone attached (USB debugging on?). Later: $home/laptop.sh phone"
+}
+
+leave_phones() {
+  local adb serial
+  adb="$(adb_program)" || return 0
+  # Without a server of its own running there is no phone to leave, and none is started for it.
+  pgrep -u "$(id -u)" -x adb >/dev/null || return 0
+  while read -r serial; do
+    "$adb" -s "$serial" reverse --remove "tcp:$(port)" >/dev/null 2>&1 || true
+  done < <("$adb" devices | sed -n 's/\tdevice$//p')
+}
+
+# The live view; before the first account exists, with the setup token the server printed.
+address() {
+  local setup
+  setup="$(journalctl --user --quiet --output cat "_SYSTEMD_INVOCATION_ID=$(systemctl --user show --property InvocationID --value "$unit")" |
+    sed -n 's/^In a browser: \(http[^ ]*\)$/\1/p' | tail -n 1)"
+  printf '%s' "${setup:-http://localhost:$(port)/live}"
+}
+
+install_server() {
+  local repo java
+  repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  [[ -x "$repo/gradlew" ]] || fail "Run this from a clone of kpui-backend: scripts/laptop.sh install"
+  java="$(java_home)" || fail "kpui-backend needs Java 21 or newer (set JAVA_HOME if it is installed)."
+  "$repo/gradlew" --project-dir "$repo" --quiet :server:installDist
+
+  mkdir -p "$home" "$(dirname "$unit_file")" "$(dirname "$entry")"
+  chmod 700 "$home"
+  rm -rf "$home/app.new"
+  cp -R "$repo/server/build/install/kpui-backend" "$home/app.new"
+  local was_running=0
+  if is_running; then
+    was_running=1
+    systemctl --user stop "$unit"
+  fi
+  rm -rf "$home/app"
+  mv "$home/app.new" "$home/app"
+  install -m 755 "${BASH_SOURCE[0]}" "$home/laptop.sh.new"
+  mv "$home/laptop.sh.new" "$home/laptop.sh"
+  cp "$repo/server/src/main/resources/live/icon.svg" "$home/icon.svg"
+  if [[ ! -f "$settings" ]]; then
+    printf '%s\n' "# Settings of this server, one KPUI_...=value a line ($home/app/bin/kpui-backend --help)." \
+      "KPUI_HTTP_PORT=8080" >"$settings"
+  fi
+
+  # A small heap and the simplest collector: one person's server is idle nearly always.
+  cat >"$unit_file" <<UNIT
+[Unit]
+Description=kpui server
+
+[Service]
+Environment="JAVA_HOME=$java"
+Environment="JAVA_OPTS=-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+Environment="KPUI_DATA_DIR=$home/data"
+Environment=KPUI_HTTP_HOST=127.0.0.1
+Environment=KPUI_LIVE_VIEW=true
+EnvironmentFile=-$settings
+ExecStart="$home/app/bin/kpui-backend"
+Restart=on-failure
+RestartSec=5
+# How a JVM ends when it is told to.
+SuccessExitStatus=143
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
+UNIT
+  cat >"$entry" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=kpui Server
+Comment=The server of the kpui apps on this computer, and what it does
+Exec="$home/laptop.sh" start --open
+Icon=$home/icon.svg
+Terminal=false
+Categories=Network;
+Actions=phone;stop;
+
+[Desktop Action phone]
+Name=Connect the attached phone
+Exec="$home/laptop.sh" phone
+
+[Desktop Action stop]
+Name=Stop the server
+Exec="$home/laptop.sh" stop
+ENTRY
+  systemctl --user daemon-reload
+  ((was_running)) && systemctl --user start "$unit"
+  say "Installed. Start it from the menu (\"kpui Server\") or with: $home/laptop.sh start --open"
+  say "What it stores is in $home/data; settings are in $settings."
+}
+
+start_server() {
+  local open=0 phone=1 option
+  for option in "$@"; do
+    case "$option" in
+      --open) open=1 ;;
+      --no-phone) phone=0 ;;
+      *) fail "Unknown option: $option" ;;
+    esac
+  done
+  [[ -f "$unit_file" ]] || fail "Not installed yet: scripts/laptop.sh install"
+  if ! is_running; then
+    if curl --silent --output /dev/null --max-time 2 "http://127.0.0.1:$(port)/"; then
+      fail "Another program uses port $(port). Set KPUI_HTTP_PORT in $settings."
+    fi
+    systemctl --user start "$unit"
+  fi
+  local tries=0
+  until curl --silent --fail --output /dev/null --max-time 2 "http://127.0.0.1:$(port)/readyz"; do
+    if ((++tries >= 60)) || ! is_running; then fail "The server does not start; $home/laptop.sh logs says why."; fi
+    sleep 0.5
+  done
+  say "The server runs at http://localhost:$(port)"
+  if ((phone)); then reach_phones; fi
+  if ((open)); then
+    xdg-open "$(address)" >/dev/null 2>&1 || say "Open $(address) in a browser."
+  else
+    say "Live view: $(address)"
+  fi
+}
+
+case "${1:-}" in
+  install) install_server ;;
+  start) start_server "${@:2}" ;;
+  phone) reach_phones ;;
+  stop)
+    leave_phones
+    systemctl --user stop "$unit"
+    say "Stopped."
+    ;;
+  status) systemctl --user status --no-pager "$unit" ;;
+  logs) journalctl --user --unit "$unit" --lines 100 --follow ;;
+  uninstall)
+    systemctl --user disable --now "$unit" 2>/dev/null || true
+    rm -rf "$home/app" "$home/laptop.sh" "$home/icon.svg" "$unit_file" "$entry"
+    systemctl --user daemon-reload
+    say "Removed. What the server stored is still in $home/data; delete it by hand if you want to."
+    ;;
+  *)
+    sed -n '2,/^set -e/{s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"
+    exit 2
+    ;;
+esac

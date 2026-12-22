@@ -109,6 +109,7 @@ account is deleted, except its Matrix name (see there).
 | OpenID Connect signing keys (`oidc_keys`) | the server's own keys for signing sign-ins at the homeserver; nothing about a person | 91 days each |
 | OpenID Connect sign-ins (memory only) | per sign-in at the homeserver: the device session that allowed it, a code and then an access token | a minute and five minutes; gone at restart |
 | Matrix names (`chat_names`) | per account that opened the chat: its name at the homeserver, when it was given; after erasure only the name, that it is taken, and when the homeserver was done, with no link to the account | the name for good: a Matrix id must never pass to another person |
+| Live view (memory only, off by default) | the last 200 requests: what the request log below says of them, without the id, and whose they were (account and device); an admin is told the device of the own account's requests, and of all others only that another account asked | until 200 newer ones came; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
 Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads

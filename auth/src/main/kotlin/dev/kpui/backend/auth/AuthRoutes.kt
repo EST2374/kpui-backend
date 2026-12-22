@@ -30,6 +30,10 @@ private val PrincipalKey = AttributeKey<Principal>("kpui.principal")
 public val ApplicationCall.principal: Principal
     get() = attributes.getOrNull(PrincipalKey) ?: error("principal read outside an authenticated route")
 
+/** The principal of a request, or null where nobody is signed in: outside [authenticated], or refused there. */
+public val ApplicationCall.principalOrNull: Principal?
+    get() = attributes.getOrNull(PrincipalKey)
+
 /**
  * Which API tokens a group of routes takes (docs/architecture.md, "Authentication and
  * devices"). Devices may use every route; an API token needs one of [read] for the methods that

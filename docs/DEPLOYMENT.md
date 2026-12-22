@@ -154,6 +154,26 @@ apps on a device that is signed in here; there is no sign-in page for a browser,
 apps of others cannot use these accounts. The Compose profile that runs the homeserver follows
 with the next part of B15.
 
+## Feedback from the apps (the project's own server only)
+
+The apps' feedback form can post reports to a server that turns them into issues, for people
+without a GitHub account. A family's installation leaves this off: the apps then send feedback
+by e-mail to the project. To run it:
+
+- `KPUI_FEEDBACK_GITHUB_REPOSITORY`: the repository the issues go to, as `owner/name`.
+- `KPUI_FEEDBACK_GITHUB_TOKEN` (or `KPUI_FEEDBACK_GITHUB_TOKEN_FILE`): a fine-grained personal
+  access token for that one repository with "Issues: read and write" and nothing else. Create
+  the label `feedback` in the repository once.
+- `KPUI_FEEDBACK_PER_HOUR` (5) and `KPUI_FEEDBACK_PER_HOUR_TOTAL` (60): how many reports one
+  client address and everyone together may send in an hour. Behind a proxy, set
+  `KPUI_HTTP_TRUST_FORWARDED_HEADERS=true`, or every sender shares one limit.
+- `KPUI_FEEDBACK_CONTACT_RETENTION` (`90d`): how long an address a sender left is kept.
+
+The apps are built with the route's address, `https://<your domain>/api/v1/feedback` (kpui's
+`docs/USER-FEEDBACK.md`). An address a sender left to be answered at is not in the issue:
+`kpui-backend admin feedback-contacts` lists them, `admin feedback-forget <issue number>`
+deletes one.
+
 ## Push to phones in the background
 
 An app in the foreground listens on its events stream; in the background an Android phone

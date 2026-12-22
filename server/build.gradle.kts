@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":privacy"))
     implementation(project(":push"))
     implementation(project(":oidc"))
+    implementation(project(":feedback"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

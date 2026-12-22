@@ -78,6 +78,22 @@ public object AdminCommand {
                 out.println("New epoch ${ServerState.renewEpoch(services.db)}")
                 0
             }
+            "feedback-contacts" -> {
+                // The addresses are not in the public issues; this is where the operator reads them.
+                val contacts = services.feedback.contacts()
+                if (contacts.isEmpty()) out.println("No sender of feedback left an address.")
+                contacts.forEach { out.println("#${it.issue}\t${it.createdAt}\t${it.contact}\t${it.url}") }
+                0
+            }
+            "feedback-forget" -> {
+                val issue = words.getOrNull(1)?.removePrefix("#")?.toLongOrNull()
+                if (words.size != 2 || issue == null) {
+                    err.println("Usage: kpui-backend admin feedback-forget <issue number>")
+                    return 2
+                }
+                out.println(if (services.feedback.forgetContact(issue)) "Deleted the address left with #$issue" else "No address was left with #$issue")
+                0
+            }
             "invite" -> {
                 if (words.size != 1) {
                     err.println("Usage: kpui-backend admin invite [--admin]")

@@ -27,7 +27,8 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    user are off by default where they exist.
 3. **No third parties.** The server makes no outgoing request except to push endpoints that
    the user's own devices registered (messages that say only that something changed, encrypted
-   for the device when it gave keys), and to the S3 store the operator configured for blobs. No analytics, no crash reporting service, no CDN, no
+   for the device when it gave keys), to the S3 store the operator configured for blobs, and,
+   on the project's own server only, to the issue tracker that feedback is passed on to. No analytics, no crash reporting service, no CDN, no
    fonts or scripts from elsewhere. A test fails when the server opens any other connection.
 4. **Logs.** No content, no payloads, no tokens, no passwords, no full IP addresses (the last
    octet of IPv4 and the last 80 bits of IPv6 are dropped if an address is logged at all).
@@ -97,6 +98,9 @@ account is deleted.
 | Mutation results (`mutation_results`) | the answer to each change a device sent (its id, accepted or not, the revision) | 30 days |
 | Rate limits (memory only) | per username and per client address: counters of failed attempts and recent requests | minutes; gone at restart |
 | Passkey challenges (memory only) | a random challenge per ceremony, with the account when adding a passkey | five minutes, or until used; gone at restart |
+| Feedback (passed on, not stored) | what a sender wrote in an app's feedback form, the app's name and, if the sender left the tick on, kpui's version and the platform; it becomes a public issue in the project's repository | not kept here; the issue as the repository keeps it |
+| Feedback contacts (`feedback_contacts`) | the address a sender of feedback left to be answered at, the number and page of the issue, when; senders have no account, so this is no part of an export: the operator deletes one on request (`admin feedback-forget`) | 90 days |
+| Feedback limits (memory only) | per client address: the times of its reports within the last hour | an hour; gone at restart |
 | OpenID Connect signing keys (`oidc_keys`) | the server's own keys for signing sign-ins at the homeserver; nothing about a person | 91 days each |
 | OpenID Connect sign-ins (memory only) | per sign-in at the homeserver: the device session that allowed it, a code and then an access token | a minute and five minutes; gone at restart |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |

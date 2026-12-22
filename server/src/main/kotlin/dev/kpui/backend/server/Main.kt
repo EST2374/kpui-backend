@@ -51,6 +51,7 @@ public fun main(args: Array<String>) {
         passkeys = config.passkeys,
         photosConfig = config.photos,
         oidcConfig = config.oidc,
+        feedbackConfig = config.feedback,
     )
 
     commandLine.admin?.let { command ->

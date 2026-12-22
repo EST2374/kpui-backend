@@ -5,6 +5,17 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Feedback from the apps for people without a GitHub account (kpui's `docs/USER-FEEDBACK.md`):
+  `POST /api/v1/feedback` takes a report without sign-in and makes it an issue in the
+  project's repository, with a token only the server has (`kpui.feedback.github-repository`,
+  `github-token`; off by default, the route then answers 404). A few reports an hour per client
+  address and a ceiling for everyone (429), fields and lengths checked, `@` written so that
+  nobody is mentioned, 502 `feedback.tracker_failed` when GitHub does not take it. An address
+  the sender left stays out of the issue: it is kept for 90 days beside the issue's number
+  (`kpui-backend admin feedback-contacts`, `admin feedback-forget`). Pages of other origins may
+  post (CORS). New module `feedback`, migration `V13__feedback_contacts`, no new dependency.
+  Contract 0.13.0: `sendFeedback`, `allowFeedbackFromPages`, `FeedbackReport`,
+  `FeedbackReceipt`.
 - B15, first part: this server as an OpenID Connect provider, so that the Matrix homeserver
   signs people in with the accounts here. Authorization code flow with PKCE, discovery
   (`/.well-known/openid-configuration`), a key set (`/oidc/jwks`), the token and userinfo

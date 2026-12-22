@@ -41,7 +41,7 @@ was chosen deliberately; it is the first thing to revisit if the server must run
 ## Modules
 
 ```
-server ──► notes, files, photos, pim, push, oidc, privacy   (feature modules: never depend on each other)
+server ──► notes, files, photos, pim, push, oidc, feedback, privacy   (feature modules: never depend on each other)
              └──► blobs ──► sync ──► auth ──► db, core
 ```
 
@@ -467,6 +467,30 @@ server knows its own address (`kpui.oidc.issuer`).
   the old one stays in the key set for a day. Keys are in the database (`oidc_keys`), private
   half included, as the push key is: a restored backup is a server the homeserver still trusts.
 - The JDK does all of it (RSA, SHA-256, JSON through kotlinx.serialization); no new dependency.
+
+## Feedback
+
+The apps' feedback form is for people without a GitHub account (kpui's
+`docs/USER-FEEDBACK.md`, which is the contract between the apps and this). `feedback/` takes a
+report at `POST /api/v1/feedback` and makes it an issue in the project's repository, with a
+token only the server has, so that no app carries one. Only the project's own server runs it
+(`kpui.feedback.github-repository`); everywhere else the route answers 404 and the apps send
+mail.
+
+- **Open to anyone, so narrow.** No sign-in: the senders have no account. One client address
+  sends a few reports an hour and everyone together not many more (counted in memory, the
+  address never stored or logged); fields and lengths are checked; `@` is written so that a
+  report mentions, and so notifies, nobody under the project's name.
+- **The address a sender leaves** to be answered at stays out of the public issue. It is kept
+  beside the issue's number (`feedback_contacts`), read by the operator with
+  `kpui-backend admin feedback-contacts`, deleted with `admin feedback-forget` or by the
+  retention job after 90 days.
+- **Nothing is queued.** When GitHub does not take the report the answer is 502 and the app
+  offers its other ways; the server keeps no report it could not pass on.
+- **One outgoing request** per report, to the API the operator configured, with the JDK's
+  HTTP client, redirects not followed. A page of another origin may post (the apps also run in
+  a browser): the route sets `Access-Control-Allow-Origin: *`, which is safe because nothing
+  here goes by cookies.
 
 ## Operations
 

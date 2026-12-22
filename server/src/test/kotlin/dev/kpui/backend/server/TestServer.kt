@@ -6,6 +6,8 @@ import dev.kpui.backend.blobs.BlobStore
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.feedback.FeedbackConfig
+import dev.kpui.backend.feedback.IssueTracker
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
 import dev.kpui.backend.photos.PhotosCollections
@@ -52,6 +54,8 @@ fun serverTest(
     passkeys: PasskeysConfig? = null,
     photosConfig: PhotosConfig = PhotosConfig(),
     oidcConfig: OidcConfig? = null,
+    feedbackConfig: FeedbackConfig? = null,
+    issueTracker: IssueTracker? = null,
     /** Where blobs are kept; null: files in a temporary directory. */
     blobStore: BlobStore? = null,
     /** Where uploads in progress are written; null: a temporary directory. */
@@ -65,6 +69,7 @@ fun serverTest(
             blobStore = blobStore ?: FileBlobStore(Files.createTempDirectory("kpui-blobs")),
             uploadsDir = uploadsDir ?: Files.createTempDirectory("kpui-uploads"),
             blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig, oidcConfig = oidcConfig,
+            feedbackConfig = feedbackConfig, issueTracker = issueTracker,
         )
         testApplication {
             application { kpuiModule(services) }

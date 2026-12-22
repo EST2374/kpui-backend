@@ -64,6 +64,7 @@ privacy/           export, erasure, retention jobs                              
 blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)
 push/              UnifiedPush endpoints and content-free Web Push messages                  (B10)
 oidc/              the OpenID Connect provider the Matrix homeserver signs people in through (B15)
+feedback/          the apps' feedback form for people without a GitHub account: reports become issues
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
 pim/                                                                                        (phase 3)

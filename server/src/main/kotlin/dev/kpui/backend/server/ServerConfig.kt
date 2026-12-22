@@ -8,6 +8,7 @@ import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.db.DatabaseConfig
+import dev.kpui.backend.feedback.FeedbackConfig
 import dev.kpui.backend.oidc.OidcClient
 import dev.kpui.backend.oidc.OidcConfig
 import dev.kpui.backend.privacy.RetentionConfig
@@ -43,6 +44,10 @@ Administration, on the configured database, instead of serving:
                    copy the SQLite database to a new file while the server runs
   admin renew-epoch
                    after restoring a backup: make every device resync in full
+  admin feedback-contacts
+                   list the addresses senders of feedback left to be answered at
+  admin feedback-forget <issue number>
+                   delete the address left with one report
 Environment variables override the settings: KPUI_HTTP_HOST, KPUI_HTTP_PORT,
 KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
 (or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE, KPUI_RETENTION_TOMBSTONES,
@@ -56,7 +61,10 @@ KPUI_PASSKEYS_ORIGINS and KPUI_PASSKEYS_ANDROID_APPS (comma-separated), KPUI_PHO
 KPUI_PHOTOS_MAX_PIXELS, KPUI_PHOTOS_MAX_PROGRESSIVE_PIXELS and KPUI_PHOTOS_CONCURRENT,
 KPUI_OIDC_ISSUER (this server's address; empty: no OpenID Connect provider),
 KPUI_OIDC_CLIENT_ID, KPUI_OIDC_CLIENT_SECRET (or KPUI_OIDC_CLIENT_SECRET_FILE) and
-KPUI_OIDC_REDIRECT_URIS (comma-separated)."""
+KPUI_OIDC_REDIRECT_URIS (comma-separated), KPUI_FEEDBACK_GITHUB_REPOSITORY (owner/name;
+empty: no feedback service), KPUI_FEEDBACK_GITHUB_TOKEN (or KPUI_FEEDBACK_GITHUB_TOKEN_FILE),
+KPUI_FEEDBACK_GITHUB_API, KPUI_FEEDBACK_PER_HOUR, KPUI_FEEDBACK_PER_HOUR_TOTAL and
+KPUI_FEEDBACK_CONTACT_RETENTION."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -110,6 +118,8 @@ public data class ServerConfig(
     val photos: PhotosConfig = PhotosConfig(),
     /** The OpenID Connect provider, or null while the server's address is not set and it is off. */
     val oidc: OidcConfig? = null,
+    /** The feedback service, or null while no repository is set and it is off. */
+    val feedback: FeedbackConfig? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -151,6 +161,12 @@ public data class ServerConfig(
             "KPUI_OIDC_CLIENT_ID" to "kpui.oidc.client-id",
             "KPUI_OIDC_CLIENT_SECRET" to "kpui.oidc.client-secret",
             "KPUI_OIDC_REDIRECT_URIS" to "kpui.oidc.redirect-uris",
+            "KPUI_FEEDBACK_GITHUB_REPOSITORY" to "kpui.feedback.github-repository",
+            "KPUI_FEEDBACK_GITHUB_TOKEN" to "kpui.feedback.github-token",
+            "KPUI_FEEDBACK_GITHUB_API" to "kpui.feedback.github-api",
+            "KPUI_FEEDBACK_PER_HOUR" to "kpui.feedback.per-hour",
+            "KPUI_FEEDBACK_PER_HOUR_TOTAL" to "kpui.feedback.per-hour-total",
+            "KPUI_FEEDBACK_CONTACT_RETENTION" to "kpui.feedback.contact-retention",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -168,6 +184,7 @@ public data class ServerConfig(
                 environment["KPUI_DB_PASSWORD_FILE"]?.let { put("kpui.db.password", File(it).readText().trimEnd('\n', '\r')) }
                 environment["KPUI_S3_SECRET_KEY_FILE"]?.let { put("kpui.blobs.s3.secret-key", File(it).readText().trimEnd('\n', '\r')) }
                 environment["KPUI_OIDC_CLIENT_SECRET_FILE"]?.let { put("kpui.oidc.client-secret", File(it).readText().trimEnd('\n', '\r')) }
+                environment["KPUI_FEEDBACK_GITHUB_TOKEN_FILE"]?.let { put("kpui.feedback.github-token", File(it).readText().trimEnd('\n', '\r')) }
             }
             val config = ConfigFactory.parseMap(overrides)
                 .withFallback(file).withFallback(dev).withFallback(defaults)
@@ -228,6 +245,16 @@ public data class ServerConfig(
                     concurrent = config.getInt("photos.concurrent").also { require(it >= 1) { "kpui.photos.concurrent is at least 1" } },
                 ),
                 oidc = oidc(config),
+                feedback = config.getString("feedback.github-repository").trim().ifEmpty { null }?.let { repository ->
+                    FeedbackConfig(
+                        repository = repository,
+                        token = config.getString("feedback.github-token").trim(),
+                        api = config.getString("feedback.github-api").trim(),
+                        perHour = config.getInt("feedback.per-hour"),
+                        perHourTotal = config.getInt("feedback.per-hour-total"),
+                        contactRetention = config.getDuration("feedback.contact-retention"),
+                    )
+                },
             )
         }
 

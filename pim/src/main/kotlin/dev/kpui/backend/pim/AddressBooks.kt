@@ -262,15 +262,24 @@ public class AddressBooks(
     /**
      * An id for the new contact [name], with the revision of its tombstone if it was deleted
      * before. Made from its address, so that two requests that create it at once meet in one
-     * entity and one of them is told; only where a contact that has moved to another address
-     * book took that id along, it is a new one.
+     * entity and one of them is told, also if the other was done since this one looked for the
+     * contact; only where one that has moved to another address book took that id along, it is a
+     * new one.
      */
     private fun newId(connection: Connection, book: Book, name: String): Pair<String, Long?> {
         val id = uuidV5(UUID.fromString(book.id), name)
-        val before = connection.queryOne("SELECT rev, deleted, collection FROM entities WHERE space_id = ? AND id = ?", book.spaceId, id) {
-            Triple(it.getLong(1), it.getBoolean(2), it.getString(3))
-        } ?: return id to null
-        return if (before.second && before.third == ContactsCollections.CONTACTS) id to before.first else ids.next().toString() to null
+        return connection.queryOne(
+            """SELECT e.rev, e.deleted, e.collection, r.container_id, r.name FROM entities e
+               LEFT JOIN dav_resources r ON r.space_id = e.space_id AND r.entity_id = e.id
+               WHERE e.space_id = ? AND e.id = ?""",
+            book.spaceId, id,
+        ) { row ->
+            when {
+                row.getString("container_id") == book.container && row.getString("name") == name -> id to null
+                row.getBoolean("deleted") && row.getString("collection") == ContactsCollections.CONTACTS -> id to row.getLong("rev")
+                else -> ids.next().toString() to null
+            }
+        } ?: (id to null)
     }
 
     /** Deletes the contact [name] of [book]. */

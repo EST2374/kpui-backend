@@ -425,7 +425,7 @@ class CardDavTest {
     fun twoClientsMakingTheSameContactAtOnceMakeOne() = serverTest {
         val dav = cardDav()
         val address = dav.book() + "a.vcf"
-        repeat(2) {
+        repeat(20) {
             val statuses = coroutineScope {
                 (1..6).map { n -> async { dav.put(address, vcard("a", "Anna $n"), HttpHeaders.IfNoneMatch to "*").status } }.awaitAll()
             }

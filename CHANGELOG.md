@@ -5,6 +5,22 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B12, first part: the server's side of end-to-end encryption, which holds no secret. A device
+  sets its X25519 and Ed25519 public keys once (`PUT /api/v1/devices/current/keys`); an
+  account sets the public half of a recovery key (`PUT /api/v1/account/recovery-key`). A
+  space's owner turns encryption on, and rotates, by adding a key wrapped for each recipient
+  (`POST /api/v1/spaces/{space_id}/keys`); from then on the space takes only `e2ee-v1` payloads
+  under one of its keys (`sync.encryption_required`, `sync.unknown_key`, the latter not
+  remembered). A device that holds a key wraps it for new devices and members
+  (`POST .../keys/{key_id}/envelopes`) and fetches what it can open
+  (`GET .../keys/envelopes`). `GET .../keys` lists keys and recipients and says
+  `rotation_needed` once a holder of the current key signed out or left; a rotation drops the
+  envelopes of recipients that are gone. Public keys are in the export
+  (`encryption-keys.json`). Migration `V10__encryption`. Device verification follows.
+- Contract 0.10.0: the `keys` tag with `getDeviceKeys`, `setDeviceKeys`, `getRecoveryKey`,
+  `setRecoveryKey`, `getSpaceKeys`, `createSpaceKey`, `getKeyEnvelopes`, `addKeyEnvelopes`;
+  problem codes `sync.encryption_required`, `sync.unknown_key` and `keys.*`.
+
 - B9: Photos (module `photos`): the `photos`, `albums` and `album_photos` collections of the
   sync engine. A photo's bytes and its two thumbnails are blobs listed in `blob_refs`; the
   payload keeps when (local time, with the offset when known), with which camera and where a

@@ -12,6 +12,10 @@ import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.UPLOADS_PATH
 import dev.kpui.backend.blobs.UPLOAD_CHUNK_LIMIT
 import dev.kpui.backend.blobs.install
+import dev.kpui.backend.chat.Chat
+import dev.kpui.backend.chat.ChatConfig
+import dev.kpui.backend.chat.Homeserver
+import dev.kpui.backend.chat.install
 import java.nio.file.Files
 import java.nio.file.Path
 import dev.kpui.backend.sync.install
@@ -94,6 +98,10 @@ public class Services(
     feedbackConfig: FeedbackConfig? = null,
     /** The issue tracker of feedback; null: GitHub as [feedbackConfig] says. Tests pass a fake. */
     issueTracker: IssueTracker? = null,
+    /** The Matrix homeserver beside the server, or null without one. */
+    chatConfig: ChatConfig? = null,
+    /** The homeserver's administration; null: its API as [chatConfig] says. Tests pass a fake. */
+    homeserver: Homeserver? = null,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -116,17 +124,20 @@ public class Services(
     /** Push messages to devices without an open events stream; `main` starts its sending. */
     public val push: Push = Push(db, sync, clock, pushConfig)
 
+    /** The Matrix homeserver: where it is, the accounts' names there, their erasure; `main` starts that. */
+    public val chat: Chat = Chat(db, clock, chatConfig, homeserver)
+
     /** Signing in to other servers of the installation with the accounts here (B15). */
-    public val oidc: Oidc = Oidc(db, auth, clock, oidcConfig)
+    public val oidc: Oidc = Oidc(db, auth, clock, oidcConfig, nameOf = { id, username -> if (chat.enabled) chat.nameOf(id, username) else username })
 
     /** Feedback from the apps, passed on as issues. */
     public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
 
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, feedback))
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, feedback))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc, feedback))
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc, chat, feedback))
 }
 
 /**
@@ -188,6 +199,7 @@ public fun Application.kpuiModule(services: Services) {
         services.privacy.install(this, services.auth, services.clock)
         services.push.install(this, services.auth, services.clock)
         services.oidc.install(this, services.auth)
+        services.chat.install(this, services.auth)
         services.feedback.install(this, services.trustForwardedHeaders)
     }
 }

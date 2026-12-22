@@ -41,7 +41,7 @@ was chosen deliberately; it is the first thing to revisit if the server must run
 ## Modules
 
 ```
-server ──► notes, files, photos, pim, push, oidc, feedback, privacy   (feature modules: never depend on each other)
+server ──► notes, files, photos, pim, push, oidc, chat, feedback, privacy   (feature modules: never depend on each other)
              └──► blobs ──► sync ──► auth ──► db, core
 ```
 
@@ -467,6 +467,35 @@ server knows its own address (`kpui.oidc.issuer`).
   the old one stays in the key set for a day. Keys are in the database (`oidc_keys`), private
   half included, as the push key is: a restored backup is a server the homeserver still trusts.
 - The JDK does all of it (RSA, SHA-256, JSON through kotlinx.serialization); no new dependency.
+
+### The homeserver beside the server (B15)
+
+`deploy/compose.matrix.yaml` runs Tuwunel with `deploy/matrix/tuwunel.toml`. The apps talk to it
+directly; no message passes through this server. `chat/` is what remains to be done here:
+
+- **Where it is.** `GET /api/v1/chat/config` tells the app the homeserver's address, so that
+  nobody types one. There is no `/.well-known/matrix/client`: only kpui's own app can sign in.
+- **Names.** A Matrix id can never be given to someone else, but a username is free again once
+  its account is erased. So the name is not derived from the username each time but given once,
+  at the first sign-in, and kept in `chat_names`: the username, or the username with a number if
+  an earlier account had it. `preferred_username` in the ID token is this name. The homeserver
+  is told to refuse a name that belongs to somebody else (`trusted = false`) and not to make up
+  another (`unique_id_fallbacks = false`), so a mistake here can lock someone out of chat but
+  never let them in as another person.
+- **Erasure without a queue.** Erasing an account must not depend on the homeserver being up,
+  and must not be forgotten if this server stops in between. `chat_names.account_id` is set to
+  null by the database when the account's row goes, in the same transaction, and a name without
+  an account that is not marked erased *is* the note to erase it. A job works those off: right
+  after an erasure (`AccountData.accountErased`), at start, and every ten minutes. Every step
+  can be repeated. "No such user" counts as done only ten minutes after the name was given,
+  since a sign-in may be under way.
+- **The rights it needs.** This server is an application service at the homeserver, without an
+  address (nothing is sent to it) and with an admin user of its own, `_kpui-backend`; no
+  account can have that name, since usernames start with a letter or a digit. It uses the
+  Synapse-compatible admin API, which the proxy does not pass on from outside.
+- **Tests.** `ChatTest` plays the homeserver. `MatrixTest` (`./gradlew :server:matrixTest`, a job
+  of its own in CI) runs the deployed image with the deployed configuration: two people sign in,
+  talk, one is erased. The smoke test does the same through Compose, with backup and restore.
 
 ## Feedback
 

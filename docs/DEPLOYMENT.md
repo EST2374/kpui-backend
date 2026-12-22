@@ -151,8 +151,53 @@ which is its OpenID Connect provider. The provider is off until you set:
 
 The homeserver learns an account's id, username and display name. People sign in from kpui's
 apps on a device that is signed in here; there is no sign-in page for a browser, so Matrix
-apps of others cannot use these accounts. The Compose profile that runs the homeserver follows
-with the next part of B15.
+apps of others cannot use these accounts. The Compose files of the next section set all of this.
+
+## The Matrix homeserver (chat)
+
+The chat app speaks Matrix. `deploy/compose.matrix.yaml` runs a homeserver for it beside the
+server ([Tuwunel](https://github.com/matrix-construct/tuwunel), one small program with a
+database of its own; it took 40 MB of memory with one person on it), and
+`deploy/compose.matrix.caddy.yaml` serves it under a domain of its own. Add to `deploy/.env`:
+
+```sh
+# The end of everybody's Matrix id, @anna:example.org. It can NEVER be changed.
+KPUI_MATRIX_SERVER_NAME=example.org
+# Where the homeserver is reached, with DNS records like the server's.
+KPUI_MATRIX_DOMAIN=matrix.example.org
+# Two different random values, each from `openssl rand -hex 32`.
+KPUI_MATRIX_SECRET=...
+KPUI_MATRIX_TOKEN=...
+```
+
+and the two files, after the others, to every command:
+
+```sh
+docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml \
+  -f deploy/compose.matrix.yaml -f deploy/compose.matrix.caddy.yaml up -d --build
+```
+
+- **Nobody has to make a Matrix account.** Whoever opens the chat app on a device that is signed
+  in here gets one, named like the account. Registration and passwords are off at the
+  homeserver, and nobody there is an admin except kpui-backend itself.
+- **The names stay taken.** When an account is erased, its Matrix user is erased as well, but a
+  Matrix id is never given to someone else: the next `anna` is `@anna-2:example.org`.
+- **No federation**: the homeserver talks to no other one, and people elsewhere cannot be
+  written to. Rooms made now stay closed to other servers even if that is turned on later.
+- **Encrypted**: every new room is end-to-end encrypted, so the server and its backups hold
+  messages nobody can read there. Who is in which room, and when somebody writes, it does see.
+- **Erasing while the homeserver is down** works: kpui-backend asks it again every ten minutes
+  until it is done, and logs a warning (`The homeserver did not erase every deleted account`)
+  each time it was not.
+- **Another reverse proxy** than Caddy must pass on everything except `/_synapse/`, which is
+  the homeserver's administration, and add the client's address to the end of
+  `X-Forwarded-For`; `compose.matrix.caddy.yaml` shows the settings that go with it.
+- **Push** for chat takes the way through a UnifiedPush server like the rest (section "Push to
+  phones in the background"); ntfy is a Matrix push gateway too. The homeserver refuses gateways
+  at private addresses. The chat app does not use this yet, so it has not been tried.
+- **A new version**: the image's version is fixed in `compose.matrix.yaml` and raised in this
+  repository after its tests (`./gradlew :server:matrixTest`). The homeserver converts its
+  database by itself and cannot go back, so back up first.
 
 ## Feedback from the apps (the project's own server only)
 
@@ -235,7 +280,8 @@ and in `/etc/systemd/journald.conf`, `MaxRetentionSec=14day`, then restart `dock
 directory: SQLite through the server's own copy (`admin backup`), PostgreSQL through
 `pg_dump`, then the blobs of the file store as `blobs.tar`. Blobs are named by their content
 and deleted only a week after nothing refers to them, so the copy taken after the database
-holds every blob the database names. It does not keep old backups; copy them off the host and
+holds every blob the database names. With `compose.matrix.yaml` among the files, the homeserver's
+database and files follow as `matrix.tar`, taken while it runs. The script does not keep old backups; copy them off the host and
 let the copy age out after 30 days, as the privacy policy promises.
 
 Blobs in S3 are not in that directory. Back the bucket up on its own, at the same time (for
@@ -273,7 +319,9 @@ deploy/restore.sh /tmp/restore/var/backups/kpui/<date> compose.yaml compose.cadd
 (`admin renew-epoch`) and starts it again. The epoch tells every device that the server went
 back in time: each one resyncs in full on its next pull and sends again what the server lost,
 instead of trusting sync tokens that point past the restored data. Changes made between the
-backup and the restore survive only on the devices that made them.
+backup and the restore survive only on the devices that made them. The homeserver goes back to
+the same moment: messages sent since are gone from it, and a Matrix device added since has to
+sign in again.
 
 ## Updates
 

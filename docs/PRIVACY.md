@@ -27,9 +27,12 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    user are off by default where they exist.
 3. **No third parties.** The server makes no outgoing request except to push endpoints that
    the user's own devices registered (messages that say only that something changed, encrypted
-   for the device when it gave keys), to the S3 store the operator configured for blobs, and,
-   on the project's own server only, to the issue tracker that feedback is passed on to. No analytics, no crash reporting service, no CDN, no
-   fonts or scripts from elsewhere. A test fails when the server opens any other connection.
+   for the device when it gave keys), to the S3 store the operator configured for blobs, to
+   the installation's own Matrix homeserver (to erase a user there), and, on the project's own
+   server only, to the issue tracker that feedback is passed on to. No analytics, no crash
+   reporting service, no CDN, no fonts or scripts from elsewhere. A test fails when the server
+   opens any other connection. The homeserver, too, runs without federation and asks no other
+   server for anything.
 4. **Logs.** No content, no payloads, no tokens, no passwords, no full IP addresses (the last
    octet of IPv4 and the last 80 bits of IPv6 are dropped if an address is logged at all).
    Logs are kept 14 days by default.
@@ -52,7 +55,8 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
      the blob store. Its devices are signed out by it. A shared space it owned with others
      passes to the member who has been in it longest, editors first; what it wrote in shared
      spaces stays there, since it belongs to the space. Invites and invitations it made stay
-     usable until they expire but no longer name it. Backups age out within their retention (30 days by
+     usable until they expire but no longer name it. Its Matrix user is erased as "The homeserver" below
+     says, at once or as soon as the homeserver answers. Backups age out within their retention (30 days by
      default); the privacy policy says so.
    - Every new kind of data is covered by export and erasure in the pull request that adds it:
      `privacy/Privacy.kt` is the one place both are put together, and `PrivacyTest` checks
@@ -70,8 +74,8 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
 
 ## What is stored, and for how long
 
-What exists today (B1 to B3, B5 to B7, B10 and B11). Every row is in the export, and every row of an erased
-account is deleted.
+What exists today. Every row is in the export, and every row of an erased
+account is deleted, except its Matrix name (see there).
 
 | Data | What it holds | Kept |
 | --- | --- | --- |
@@ -103,6 +107,7 @@ account is deleted.
 | Feedback limits (memory only) | per client address: the times of its reports within the last hour | an hour; gone at restart |
 | OpenID Connect signing keys (`oidc_keys`) | the server's own keys for signing sign-ins at the homeserver; nothing about a person | 91 days each |
 | OpenID Connect sign-ins (memory only) | per sign-in at the homeserver: the device session that allowed it, a code and then an access token | a minute and five minutes; gone at restart |
+| Matrix names (`chat_names`) | per account that opened the chat: its name at the homeserver, when it was given; after erasure only the name, that it is taken, and when the homeserver was done, with no link to the account | the name for good: a Matrix id must never pass to another person |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
 Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads
@@ -114,6 +119,27 @@ a shared album leaves its place out unless the user keeps it.
 The database's `server_state` holds the installation's epoch and the key the server signs push
 messages with (VAPID), and no personal data. The setup
 token of the first start is printed to the log once and stored only as a hash, like invites.
+
+## The homeserver
+
+An installation with chat (B15) runs a Matrix homeserver beside this server, with a database of
+its own. It holds, per person: the Matrix id (from the username), the display name, the Matrix
+devices with their names, public keys, and the time and address they signed in from (not when
+they were last there: with presence off, the homeserver does not follow that), the rooms they
+are in, and the messages and files of those rooms. Rooms are end-to-end encrypted by
+default: messages and files are ciphertext there, and only the members' devices have the keys.
+Who is in which room, who wrote when, and how much, is not hidden from it. Nobody is told who
+is online (presence is off), its log holds warnings only, and what somebody deletes is
+removed, not kept aside.
+
+- **Access.** The export (`chat.json`) names the Matrix id. The messages are not in it, since
+  no server can read them; the devices have them, and the chat app exports the keys.
+- **Erasure.** With the account, its Matrix user is deactivated for good: signed out
+  everywhere, display name and account data removed, out of every room; the files it uploaded
+  and the rooms nobody else is in are deleted. What it wrote to others stays with them, as a
+  sent letter does, and people who join such a room later do not see it (MSC4025). The Matrix
+  id stays taken. If the homeserver is down, all this happens once it is back; the request is
+  kept as the name without its account (`chat_names`), so a restart does not lose it.
 
 ## What the server can see
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.13.0
+  version: 0.14.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -74,6 +74,14 @@ tags:
       answer at the homeserver with the homeserver's cookie, and receives the `loginToken` of
       Matrix's `m.login.token`. A relying party learns the account's id (`sub`), username
       (`preferred_username`) and display name (`name`), and nothing else.
+  - name: chat
+    description: |
+      The Matrix homeserver beside this server (B15), which the chat app talks to in Matrix's
+      own protocol. This server only says where it is (`getChatConfig`), signs people in there
+      (tag `oidc`) and erases a person's Matrix account with theirs. An account's Matrix name
+      is given at its first sign-in there and stays: its username, or the username with a
+      number (`anna-2`) when an account that was erased had it before, because a Matrix name
+      never passes to another person. `preferred_username` is that name.
   - name: account
     description: The signed-in account, its export and its erasure.
   - name: devices
@@ -403,6 +411,48 @@ paths:
           $ref: "#/components/responses/OAuthError"
         "404":
           $ref: "#/components/responses/NotFound"
+  /oidc/revoke:
+    post:
+      operationId: revokeOidcToken
+      tags: [oidc]
+      summary: Take back an access token of the token endpoint (the relying party calls this).
+      description: |
+        The revocation endpoint (RFC 7009). The client proves itself as at the token endpoint.
+        200 also for a token that is unknown, over or another client's, so that the answer
+        tells nothing; such a token stays as it is. Tuwunel, the Matrix homeserver, sends the
+        token as `Authorization: Bearer` and its secret in the form, which is taken as well.
+      security:
+        - oidcClient: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                token_type_hint:
+                  type: string
+                  description: Ignored; there are only access tokens.
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+      responses:
+        "200":
+          description: The token is good for nothing any more. The body is an empty object.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcRevoked"
+        "400":
+          $ref: "#/components/responses/OAuthError"
+        "401":
+          $ref: "#/components/responses/OAuthError"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /oidc/userinfo:
     get:
       operationId: getOidcUserinfo
@@ -442,6 +492,33 @@ paths:
           $ref: "#/components/responses/OAuthError"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /api/v1/chat/config:
+    get:
+      operationId: getChatConfig
+      tags: [chat]
+      summary: Where the installation's Matrix homeserver is, for the chat app.
+      description: |
+        What the chat app needs to sign its person in at the homeserver without asking for
+        anything: it starts at `<homeserver>/_matrix/client/v3/login/sso/redirect/<identity_provider>`
+        with `redirectUrl=<redirect_url>` and goes on as the tag `oidc` describes. 404 with
+        `chat.unavailable` on a server without a homeserver, where the app offers to sign in at
+        another one.
+      responses:
+        "200":
+          description: The homeserver.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatConfig"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /api/v1/auth/register:
     post:
@@ -2412,6 +2489,27 @@ components:
           type: string
           format: uri
           description: The issue's page.
+    ChatConfig:
+      type: object
+      required: [homeserver, server_name, identity_provider, redirect_url]
+      properties:
+        homeserver:
+          type: string
+          format: uri
+          description: The address of the homeserver's client API, without a path.
+        server_name:
+          type: string
+          description: The part of Matrix ids after the colon (`@anna:example.org`).
+        identity_provider:
+          type: string
+          description: The id under which the homeserver knows this server as a way to sign in.
+        redirect_url:
+          type: string
+          format: uri
+          description: |
+            The `redirectUrl` to start the sign-in with. The homeserver knows it and answers the
+            last request with a redirect to it that carries the `loginToken`; the app reads the
+            token from there and requests nothing.
     OidcDiscovery:
       type: object
       description: OpenID Provider Metadata (OpenID Connect Discovery 1.0, 3), in its own field names.
@@ -2420,6 +2518,7 @@ components:
         - authorization_endpoint
         - token_endpoint
         - userinfo_endpoint
+        - revocation_endpoint
         - jwks_uri
         - response_types_supported
         - subject_types_supported
@@ -2435,6 +2534,9 @@ components:
           type: string
           format: uri
         userinfo_endpoint:
+          type: string
+          format: uri
+        revocation_endpoint:
           type: string
           format: uri
         jwks_uri:
@@ -2506,6 +2608,9 @@ components:
         scope:
           type: string
           description: The scopes granted, space-separated.
+    OidcRevoked:
+      type: object
+      description: Empty; RFC 7009 gives the answer no content.
     OidcUserinfo:
       type: object
       required: [sub, preferred_username, name]
@@ -2589,7 +2694,8 @@ components:
             `push.delivery_failed`, `photos.unsupported`, `photos.too_large`,
             `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
             `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`,
-            `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`.
+            `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`,
+            `chat.unavailable`.
           examples: [auth.invalid_credentials]
         errors:
           type: array

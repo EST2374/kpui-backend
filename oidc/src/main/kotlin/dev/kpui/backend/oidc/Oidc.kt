@@ -148,6 +148,12 @@ public class Oidc(
     private val auth: Auth,
     private val clock: Clock = Clock.systemUTC(),
     private val config: OidcConfig? = null,
+    /**
+     * The name a relying party is told for the account with this id and username
+     * (`preferred_username`), or null when the account is gone. The Matrix homeserver's is one
+     * that no earlier account had (module `chat`).
+     */
+    private val nameOf: suspend (accountId: UUID, username: String) -> String? = { _, username -> username },
 ) : AccountData {
     private val clients: Map<String, OidcClient> = config?.clients.orEmpty().associateBy { it.id }
     private val codes = ConcurrentHashMap<String, Grant>()
@@ -170,6 +176,7 @@ public class Oidc(
             put("authorization_endpoint", "$issuer$AUTHORIZE_PATH")
             put("token_endpoint", "$issuer$TOKEN_PATH")
             put("userinfo_endpoint", "$issuer$USERINFO_PATH")
+            put("revocation_endpoint", "$issuer$REVOKE_PATH")
             put("jwks_uri", "$issuer$JWKS_PATH")
             putJsonArray("response_types_supported") { add("code") }
             putJsonArray("response_modes_supported") { add("query") }
@@ -255,10 +262,7 @@ public class Oidc(
      */
     public suspend fun redeem(clientId: String?, clientSecret: String?, grantType: String?, code: String?, redirectUri: String?, codeVerifier: String?): TokenResponse {
         val config = config()
-        val client = clients[clientId]
-        // The same comparison whether or not the client exists, so that timing tells nothing.
-        val secretFits = MessageDigest.isEqual((client?.secret ?: "-").toByteArray(), clientSecret.orEmpty().toByteArray())
-        if (client == null || !secretFits) throw OAuthException(401, "invalid_client", "Unknown client or wrong secret.")
+        val client = client(clientId, clientSecret)
         if (grantType != "authorization_code") throw OAuthException(400, "unsupported_grant_type", "Only authorization_code is served.")
         if (code.isNullOrEmpty()) throw OAuthException(400, "invalid_request", "No code.")
 
@@ -318,6 +322,18 @@ public class Oidc(
         return buildJsonObject { claims.forEach { (name, value) -> put(name, value) } }
     }
 
+    /**
+     * Takes back [accessToken] (RFC 7009) for the client that proves itself with its secret. A
+     * token that is unknown, over or another client's changes nothing and is no error (2.2).
+     */
+    public fun revoke(clientId: String?, clientSecret: String?, accessToken: String?) {
+        config()
+        val client = client(clientId, clientSecret)
+        if (accessToken.isNullOrEmpty()) throw OAuthException(400, "invalid_request", "No token.")
+        val hash = Tokens.hash(accessToken)
+        if (tokens[hash]?.clientId == client.id) tokens.remove(hash)
+    }
+
     /** The provider stores nothing about an account. */
     override suspend fun exportFiles(accountId: UUID): Map<String, String> = emptyMap()
 
@@ -329,6 +345,15 @@ public class Oidc(
     }
 
     // ---- helpers ----
+
+    /** The client that proves itself with its id and secret, or an OAuth error. */
+    private fun client(clientId: String?, clientSecret: String?): OidcClient {
+        val client = clients[clientId]
+        // The same comparison whether or not the client exists, so that timing tells nothing.
+        val secretFits = MessageDigest.isEqual((client?.secret ?: "-").toByteArray(), clientSecret.orEmpty().toByteArray())
+        if (client == null || !secretFits) throw OAuthException(401, "invalid_client", "Unknown client or wrong secret.")
+        return client
+    }
 
     /**
      * What a relying party learns of [principal]'s account, or null when the device was signed
@@ -342,7 +367,8 @@ public class Oidc(
         } catch (_: ProblemException) {
             return null
         }
-        return mapOf("sub" to account.id, "preferred_username" to account.username, "name" to account.displayName)
+        val name = nameOf(principal.accountId, account.username) ?: return null
+        return mapOf("sub" to account.id, "preferred_username" to name, "name" to account.displayName)
     }
 
     /** Keys made before this sign nothing that is still good: a day's grace after a successor was made. */
@@ -411,6 +437,7 @@ public class Oidc(
         public const val AUTHORIZE_PATH: String = "/oidc/authorize"
         public const val TOKEN_PATH: String = "/oidc/token"
         public const val USERINFO_PATH: String = "/oidc/userinfo"
+        public const val REVOKE_PATH: String = "/oidc/revoke"
         public const val JWKS_PATH: String = "/oidc/jwks"
 
         /** What an access token of this provider starts with; the API takes none of them. */

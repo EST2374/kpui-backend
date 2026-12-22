@@ -142,7 +142,7 @@ class OidcTest {
         assertEquals(listOf("RS256"), metadata.getValue("id_token_signing_alg_values_supported").jsonArray.map { it.jsonPrimitive.content })
         // Every endpoint it names is served.
         val served = builder.application.servedRoutes().map { it.path }.toSet()
-        listOf("authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri").forEach {
+        listOf("authorization_endpoint", "token_endpoint", "userinfo_endpoint", "revocation_endpoint", "jwks_uri").forEach {
             assertTrue(text(it).removePrefix(issuer) in served, it)
         }
     }
@@ -318,6 +318,42 @@ class OidcTest {
         }
         assertEquals(HttpStatusCode.NoContent, erased.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/oidc/userinfo") { bearerAuth(kept.accessToken) }.status)
+    }
+
+    @Test
+    fun theRelyingPartyCanTakeItsTokenBack() = oidcTest {
+        val session = signIn()
+        suspend fun revoke(clientId: String?, clientSecret: String?, token: String?, bearer: String? = null) = client.submitForm(
+            "/oidc/revoke",
+            parameters {
+                clientId?.let { append("client_id", it) }
+                clientSecret?.let { append("client_secret", it) }
+                token?.let { append("token", it) }
+            },
+        ) { bearer?.let { bearerAuth(it) } }
+        suspend fun opens(token: String) = client.get("/oidc/userinfo") { bearerAuth(token) }.status == HttpStatusCode.OK
+        val first = redeem(code(session.accessToken)).body<TokenResponse>().accessToken
+        val second = redeem(code(session.accessToken)).body<TokenResponse>().accessToken
+
+        // Not without the secret, and another client is told nothing and changes nothing.
+        assertEquals("invalid_client", revoke("matrix", "wrong", first).error())
+        assertEquals("invalid_client", revoke(null, null, null, bearer = first).error())
+        assertEquals(HttpStatusCode.OK, revoke("other", other.secret, first).status)
+        assertTrue(opens(first))
+
+        assertEquals(HttpStatusCode.OK, revoke("matrix", secret, first).status)
+        assertFalse(opens(first))
+        assertTrue(opens(second), "the other token stays")
+        assertEquals(HttpStatusCode.OK, revoke("matrix", secret, first).status, "a token that is over is no error")
+
+        // As Tuwunel sends it, which wants to read JSON.
+        val answer = revoke("matrix", secret, null, bearer = second)
+        assertEquals("{}", answer.bodyAsText())
+        assertFalse(opens(second))
+        assertEquals("invalid_request", revoke("matrix", secret, null).error())
+        // It takes back nothing of the API.
+        assertEquals(HttpStatusCode.OK, revoke("matrix", secret, session.accessToken).status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/account") { bearerAuth(session.accessToken) }.status)
     }
 
     @Test

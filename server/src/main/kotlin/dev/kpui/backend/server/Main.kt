@@ -52,6 +52,7 @@ public fun main(args: Array<String>) {
         photosConfig = config.photos,
         oidcConfig = config.oidc,
         feedbackConfig = config.feedback,
+        chatConfig = config.chat,
     )
 
     commandLine.admin?.let { command ->
@@ -78,6 +79,7 @@ public fun main(args: Array<String>) {
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     services.retention.start(jobs)
     services.push.start(jobs)
+    services.chat.start(jobs)
     server.monitor.subscribe(ApplicationStopped) {
         jobs.cancel()
         db.close()

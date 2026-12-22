@@ -1,0 +1,80 @@
+# The Matrix homeserver (Tuwunel) beside kpui-backend, for the chat app (docs/DEPLOYMENT.md,
+# "The Matrix homeserver"). What differs per installation (names, addresses, secrets) comes from
+# compose.matrix.yaml as TUWUNEL_* variables; what is written here is the same everywhere.
+# Every setting not named keeps Tuwunel's default.
+
+[global]
+database_path = "/var/lib/tuwunel"
+
+[global.http.listen]
+address = "0.0.0.0"
+port = 8008
+
+# The people of this installation talk to each other. Federation would tell other servers who
+# talks to whom, and copy their messages to them. Turning it on later is possible, but rooms
+# made before stay closed to other servers (`rooms.federate_by_default` below).
+[global.federation]
+enable = false
+
+# Not even matrix.org's keys, which the default configuration would fetch.
+[global.federation.keys]
+trusted_servers = []
+
+# Who is online, and when somebody was last, is nobody's business by default (docs/PRIVACY.md,
+# rule 2).
+[global.presence]
+allow_local = false
+allow_incoming = false
+allow_outgoing = false
+
+# Accounts are made by signing in with a kpui-backend account and in no other way. The first one
+# is not the homeserver's admin: kpui-backend's own service user is, and nobody else.
+[global.registration]
+enable = false
+grant_admin_to_first_user = false
+# No heart behind everybody's name.
+displayname_suffix = ""
+
+[global.authentication.login]
+with_password = false
+# A signed-in Matrix device can not sign in another one by itself; the account's own server does.
+via_existing_session = false
+
+# The chat app's own scheme: the app reads the login token from this address. Without it, the
+# homeserver would show a page with a button where the app expects an answer. A browser cannot
+# get this far, because kpui-backend signs in only a device that brings its access token.
+[global.authentication.oidc]
+approved_redirect_hosts = ["dev.kpui.chat:"]
+
+# Names that no account can have (theirs start with a letter or a digit): the homeserver's own
+# user, and kpui-backend's (compose.matrix.yaml), which erases an account's Matrix user with the
+# account and needs to be an admin for that.
+[global.admin]
+server_user_localpart = "_homeserver"
+execute = ["users make-user-admin _kpui-backend"]
+# deploy/backup.sh sends the signal and copies the checkpoint.
+signal_execute = ["server checkpoint-database --path /var/lib/tuwunel/checkpoint"]
+
+[global.admin.room]
+federate = false
+
+# People find each other by their full id, or when they share a room already; the directory does
+# not list everybody (`directory.users.show_all_local`, for a family that wants that).
+[global.rooms]
+federate_by_default = false
+# The last one out takes the room along. (kpui-backend deletes the rooms an erased account was
+# alone in, which this does not cover.)
+delete_after_leave = true
+
+# What somebody deleted is gone.
+[global.rooms.redaction]
+save_unredacted_events = false
+
+# Every new room, whatever the app asked for: the server cannot read what is said.
+[global.encryption]
+enabled_by_default_for_room_type = "all"
+
+# No content and no names in the log (docs/PRIVACY.md, rule 4).
+[global.logging]
+filter = "warn"
+colors = false

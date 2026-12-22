@@ -3,7 +3,7 @@
 # own consistent copy, PostgreSQL with pg_dump), then the blobs of the file store. Blobs are
 # named by their content and deleted only a week after nothing refers to them, so a copy taken
 # after the database has every blob the database names. Blobs in S3 are backed up with the
-# bucket (docs/DEPLOYMENT.md).
+# bucket (docs/DEPLOYMENT.md). With compose.matrix.yaml, also the homeserver's database and files.
 #
 #   deploy/backup.sh <dir> [compose files...]
 #   deploy/backup.sh /backups/2026-12-19                          (SQLite: compose.yaml)
@@ -45,6 +45,18 @@ if [[ "$("${compose[@]}" exec -T server sh -c 'echo "${KPUI_BLOBS_STORE:-file}"'
 else
   "${compose[@]}" exec -T server sh -c 'mkdir -p /data/blobs && tar -C /data -cf - blobs' > "$target/blobs.tar"
   echo "file" > "$target/blobs"
+fi
+if "${compose[@]}" config --services | grep -qx matrix; then
+  # The homeserver makes a consistent copy of its database when it gets this signal
+  # (`signal_execute` in matrix/tuwunel.toml). Its files never change once they are there, so
+  # they are copied after the database, like the blobs. After kpui-backend's own database, so
+  # that everybody who has a Matrix name there exists here.
+  "${compose[@]}" run --rm -T matrix-files 'rm -rf /var/lib/tuwunel/checkpoint'
+  "${compose[@]}" kill -s SIGUSR2 matrix
+  "${compose[@]}" run --rm -T matrix-files 'cd /var/lib/tuwunel
+    for i in $(seq 1 120); do [ -f checkpoint/CURRENT ] && break; sleep 0.5; done
+    [ -f checkpoint/CURRENT ] || { echo "the homeserver made no checkpoint" >&2; exit 1; }
+    mkdir -p media && tar -cf - checkpoint media && rm -rf checkpoint' > "$target/matrix.tar"
 fi
 date -u +%Y-%m-%dT%H:%M:%SZ > "$target/created"
 echo "Backed up to $target"

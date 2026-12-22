@@ -200,24 +200,28 @@ uses it, and tasks may move from B3's collection to VTODO if the app wants that.
 The server side of kpui's messenger (D1). This repository implements no chat; it runs and
 configures a Matrix homeserver beside kpui-backend. This is kpui's C11, moved here.
 
-- **Homeserver: Tuwunel** (Rust, one binary, an embedded database), in `deploy/compose.yaml`
-  as the `matrix` profile, configured in `deploy/matrix/`. Synapse stays the fallback if a
+Status: this repository's side is done (the provider, the homeserver's Compose files, names,
+erasure, backups, `matrixTest`). Open is the check at the end with kpui's messenger, push
+included.
+
+- **Homeserver: Tuwunel** (Rust, one binary, an embedded database), in
+  `deploy/compose.matrix.yaml`, configured in `deploy/matrix/`. Synapse stays the fallback if a
   feature the app needs is missing (Simplified Sliding Sync, the admin API); the check below
   says so.
-- **Federation off**: no federation listener, no `/.well-known/matrix/server`, a server name of
-  its own (`matrix.<domain>`), so nothing leaves the installation (D4 to change that).
+- **Federation off**: no federation listener, no `/.well-known/matrix/server`, a server name
+  the operator chooses once (it can never change), so nothing leaves the installation (D4 to change that).
 - **One account**: kpui-backend gets an OpenID Connect provider (authorization code with
   PKCE, discovery, a signing key rotated by the server), and Tuwunel signs users in through it.
   Accounts that sign up in kpui-backend can chat; deactivating one there deactivates the Matrix
   account with erasure. Registration on the homeserver itself is closed.
 - **Push**: the homeserver's pushes go to B10's ntfy, which serves as the Matrix push gateway
   for UnifiedPush; without B10, kpui's messenger keeps its foreground sync.
-- **Tests**: `./gradlew :server:matrixTest` starts the `matrix` profile, signs in `alice` and
-  `bob` through the OIDC provider and sends a message between them with a Matrix client
-  library in the test; not part of `verify`. kpui's messenger module runs its integration tests
-  against the same profile.
+- **Tests**: `./gradlew :server:matrixTest` starts the homeserver as it is deployed, signs in two
+  people through the OIDC provider, sends a message between them over Matrix's HTTP API (no
+  client library, so no new dependency) and erases one; not part of `verify`. kpui's messenger
+  module runs its integration tests against the same Compose files.
 - **Backups and erasure**: `deploy/backup.sh` covers the homeserver's database and media;
-  account export (B5) links to Matrix's own key export in the app, since the server cannot read
+  account export (B5) names the Matrix id and points to Matrix's own key export in the app, since the server cannot read
   encrypted rooms.
 - Check: kpui's messenger signs in on the desktop and on the phone with the same account as
   kpui Notes, writes between `alice` and `bob` in an encrypted room, and nothing reaches another

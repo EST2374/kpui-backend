@@ -96,6 +96,7 @@ public class Privacy(
         }
         // The bytes are outside the database, so they go once its rows are gone for good.
         blobs?.forgetSpaces(erased)
+        parts.forEach { it.accountErased() }
     }
 
     /** `blobs/<space>.json` (what the space holds) and every blob's bytes as `blobs/<space>/<sha256>`. */
@@ -141,6 +142,9 @@ public class Privacy(
             push-subscriptions.json where the server sends push messages for your devices, if any
                                    registered an endpoint (without the encryption keys, which
                                    only that device can use)
+            chat.json              your Matrix id, if you ever opened the chat. Your messages are
+                                   not here: the homeserver has them encrypted, and only your
+                                   devices can read them
 
             Not included: your password and your devices' tokens. The server keeps only hashes of
             them, which are useless outside it.

@@ -335,6 +335,33 @@ that is stated in the privacy page.
   as a small program on the desktop that syncs like an app and serves WebDAV locally, or as an
   optional module for plaintext spaces once an app needs it.
 
+### Photos (B9)
+
+- Three collections of the `photos` module: `photos` (the picture's or video's blob, its two
+  thumbnails, when, with which camera and where it was taken, size, orientation, caption,
+  favourite, `trashed_at`), `albums` (name, cover) and `album_photos` (one photo in one album).
+  Membership is an entity of its own rather than a list in the album, so that two devices
+  adding photos to one album never conflict; its id is a UUIDv5 of album and photo, so the
+  same photo added twice is the same entity.
+- **Backup** is the phone's work: it hashes each new picture of the camera folder, skips those
+  a `photos` entity of the space names (deduplication by hash, within the space as for every
+  blob), uploads the rest resumably (B6), on Wi-Fi only if the user chose so, then pushes the
+  entity. It makes the thumbnails (about 400 and 1600 pixels on the longer side) and reads
+  EXIF itself, since it decodes what its camera writes (HEIC, videos); so does every client
+  of an encrypted space (B12).
+- **The server's analysis** (`analyzePhoto`) is for plaintext uploads from clients that cannot
+  decode pictures. It reads JPEG, PNG, GIF, BMP and TIFF with the JDK's ImageIO, subsampled
+  while decoding so that a large panorama costs tens of megabytes, turns the picture upright
+  by its EXIF orientation, scales in halving steps and stores two JPEG thumbnails as blobs of
+  the space. It reads EXIF with a small reader of its own (`photos/Exif.kt`: IFD0, Exif and GPS
+  IFDs, every read bounds-checked) rather than a library that reads far more than the payload
+  keeps. It writes no entity: the client puts the answer into the payload, and thumbnails no
+  entity names are collected like any blob. At most two pictures decode at once; larger than
+  256 MiB or 250 megapixels is the phone's job.
+- **Places** are personal data. They stay in the user's space; a copy in a shared album leaves
+  the place out of the payload and is made from a file whose EXIF place was removed, unless the
+  user keeps it. Thumbnails never carry EXIF.
+
 ## Contacts and calendar (phase 3)
 
 Contacts and calendar speak CardDAV and CalDAV (RFC 6352, RFC 4791), so DAVx⁵, Thunderbird,

@@ -6,6 +6,8 @@ import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.files.FilesCollections
 import dev.kpui.backend.notes.NotesCollections
+import dev.kpui.backend.photos.PhotosCollections
+import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.push.PushConfig
 import dev.kpui.backend.sync.Collections
 import dev.kpui.backend.testing.TestClock
@@ -38,16 +40,17 @@ class ServerTest(
  */
 fun serverTest(
     trustForwardedHeaders: Boolean = false,
-    collections: Collections = Collections(NotesCollections.all + FilesCollections.all),
+    collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all),
     eventsHeartbeat: Duration = 25.seconds,
     blobsConfig: BlobsConfig = BlobsConfig(),
     pushConfig: PushConfig = PushConfig(),
     passkeys: PasskeysConfig? = null,
+    photosConfig: PhotosConfig = PhotosConfig(),
     block: suspend ServerTest.() -> Unit,
 ) {
     TestDatabases.open().use { db ->
         val clock = TestClock()
-        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys)
+        val services = Services(db, clock, Passwords.forTests(), trustForwardedHeaders, collections, eventsHeartbeat, blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig)
         testApplication {
             application { kpuiModule(services) }
             val client = createClient { install(ContentNegotiation) { json(KpuiJson) } }.validatingAgainstContract()

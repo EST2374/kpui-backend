@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the image with Compose on SQLite, on PostgreSQL and with blobs in S3 (SeaweedFS), and
-# checks that it becomes ready, survives a restart, stores and reads a blob, backs up and
-# restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building
+# checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of
+# a picture, backs up and restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building
 # the image; it catches what the tests cannot, such as a JDK module missing from the jlink
 # runtime or a container setting that breaks the SQLite driver.
 #
@@ -61,6 +61,27 @@ fetch() {
     "localhost:8080/api/v1/spaces/$space/blobs/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
 }
 
+# A JPEG of 32 x 24 pixels: the server reads it with ImageIO (java.desktop in the jlink runtime,
+# headless) and stores its two thumbnails as blobs (B9).
+SMOKE_JPEG='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAYACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlaKzf7Y/6Yf8Aj/8A9aj+2P8Aph/4/wD/AFqP9V82/wCfX/k0f8z9I/1iyv8A5+/+Sy/yMyiiiv2Y/JgooooAKKKKAP/Z'
+
+# Uploads SMOKE_JPEG and has the server analyse it.
+photo() {
+  local file hash id
+  file="$(mktemp)"
+  base64 -d <<<"$SMOKE_JPEG" >"$file"
+  hash="$(sha256sum "$file" | cut -d' ' -f1)"
+  id="$(curl -sf -H "Authorization: Bearer $access" -H 'Content-Type: application/json' "localhost:8080/api/v1/spaces/$space/uploads" \
+    -d '{"sha256":"'"$hash"'","size":'"$(wc -c <"$file")"'}' | sed -E 's/.*"id":"([^"]+)".*/\1/')"
+  curl -sf -X PATCH -H "Authorization: Bearer $access" -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' \
+    --data-binary "@$file" "localhost:8080/api/v1/uploads/$id" | grep -q '"complete":true' \
+    || { echo "uploading a picture failed" >&2; return 1; }
+  rm -f "$file"
+  curl -sf -X POST -H "Authorization: Bearer $access" "localhost:8080/api/v1/spaces/$space/blobs/$hash/analysis" \
+    | grep -q '"large":{"sha256":"[0-9a-f]\{64\}","size":[0-9]*,"width":32,"height":24' \
+    || { echo "the server cannot make thumbnails" >&2; return 1; }
+}
+
 # The server's VAPID key for push (B10), made at its first start: elliptic curves in the image.
 vapid_key() {
   curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
@@ -107,6 +128,7 @@ run() {
   docker compose "$@" restart server
   ready 200
   first_account "$@"
+  photo
   backup_and_restore
   if docker compose "$@" config --services | grep -qx postgres; then
     docker compose "$@" stop postgres

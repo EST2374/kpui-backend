@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.8.0
+  version: 0.9.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -18,7 +18,8 @@ info:
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
     QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
-    `files` and `folders` collections (B8).
+    `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
+    a picture (B9).
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -70,6 +71,14 @@ tags:
       The bytes of files and photos, named by their SHA-256 within a space, and their
       resumable uploads. Entities refer to them in `blob_refs`; a blob nothing refers to is
       deleted after a grace period (7 days by default).
+  - name: photos
+    description: |
+      Photos (B9): the `photos`, `albums` and `album_photos` collections, and the server's
+      analysis of a plaintext picture for clients that cannot read pictures themselves. The
+      phone backs up its camera folder: it hashes each new picture, skips those whose SHA-256
+      a `photos` entity of the space names already (deduplication by hash), uploads the rest
+      resumably (`createUpload`), on Wi-Fi only if the user chose so, makes the two thumbnails
+      and reads EXIF itself, and pushes the entity.
   - name: push
     description: |
       Push without Google (B10). A device registers the endpoint its UnifiedPush distributor
@@ -1470,6 +1479,53 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
 
+  /api/v1/spaces/{space_id}/blobs/{sha256}/analysis:
+    parameters:
+      - $ref: "#/components/parameters/SpaceId"
+      - name: sha256
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Sha256"
+    post:
+      operationId: analyzePhoto
+      tags: [photos]
+      summary: Read a picture's EXIF and make its thumbnails on the server.
+      description: |
+        For plaintext uploads from clients that cannot decode pictures (a browser, a folder
+        sync on a desktop). The server reads the blob as JPEG, PNG, GIF, BMP or TIFF, stores two
+        upright JPEG thumbnails (at most 400 and 1600 pixels on the longer side, without any
+        metadata) as blobs of the same space, and answers what a `PhotoPayload` should say. It
+        writes no entity: the client puts the answer into the payload and lists the thumbnails
+        in `blob_refs`; thumbnails no entity names are collected after the grace period like any
+        blob. Anything else (HEIC, WebP, videos, ciphertext) is 422 `photos.unsupported`: the
+        phone makes those thumbnails itself. Pictures above 256 MiB or 250 megapixels are 413
+        `photos.too_large`. Needs write access to the space; the thumbnails count against the
+        owner's quota (507). Asking again for the same blob gives the same thumbnails.
+      responses:
+        "200":
+          description: What the picture says, and its thumbnails.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhotoAnalysis"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "507":
+          $ref: "#/components/responses/InsufficientStorage"
+
   /api/v1/push/config:
     get:
       operationId: getPushConfig
@@ -1742,7 +1798,7 @@ components:
             `blobs.quota_exceeded`, `blobs.offset_mismatch`, `blobs.checksum_mismatch`,
             `blobs.range_not_satisfiable`, `spaces.personal_space`, `spaces.owner_required`,
             `spaces.invitation_invalid`, `spaces.already_member`, `spaces.full`,
-            `push.delivery_failed`.
+            `push.delivery_failed`, `photos.unsupported`, `photos.too_large`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -2292,9 +2348,10 @@ components:
       pattern: "^[a-z][a-z0-9_]{0,47}$"
       description: |
         A collection of the sync engine. Known: `notes`, `note_folders`, `tasks`,
-        `task_lists`, `files`, `folders`. The payload schema of each is `NotePayload`,
-        `NoteFolderPayload`, `TaskPayload`, `TaskListPayload`, `FilePayload` and
-        `FolderPayload`. More come with later roadmap items; clients skip entities of
+        `task_lists`, `files`, `folders`, `photos`, `albums`, `album_photos`. The payload
+        schema of each is `NotePayload`, `NoteFolderPayload`, `TaskPayload`,
+        `TaskListPayload`, `FilePayload`, `FolderPayload`, `PhotoPayload`, `AlbumPayload` and
+        `AlbumPhotoPayload`. More come with later roadmap items; clients skip entities of
         collections they do not know.
     PayloadFormat:
       type: string
@@ -2717,6 +2774,218 @@ components:
             - type: "null"
         field_clock:
           $ref: "#/components/schemas/FieldClock"
+
+    PhotoTakenAt:
+      type: string
+      maxLength: 64
+      pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})?$"
+      description: |
+        When the picture was taken, as the camera's clock said: a local date and time
+        (`2026-05-01T14:03:22`), with fractions and the offset from UTC when the camera wrote
+        them (EXIF's `SubSecTimeOriginal`, `OffsetTimeOriginal`). Without an offset it is the
+        local time of wherever the picture was taken; the timeline sorts by it as written.
+    PhotoCamera:
+      type: object
+      properties:
+        make:
+          type: string
+          maxLength: 100
+        model:
+          type: string
+          maxLength: 100
+    PhotoLocation:
+      type: object
+      required: [latitude, longitude]
+      description: |
+        Where the picture was taken (WGS 84). Personal data: kept in the user's own space, and
+        left out of copies in shared spaces unless the user keeps it (see `PhotoPayload`).
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        altitude:
+          type: number
+          minimum: -20000
+          maximum: 100000
+          description: Metres above sea level; negative below it.
+    ThumbnailRef:
+      type: object
+      required: [sha256, size, width, height]
+      description: A thumbnail, a blob of the same space, already upright.
+      properties:
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1099511627776
+        width:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        media_type:
+          type: string
+          maxLength: 255
+    PhotoThumbnails:
+      type: object
+      properties:
+        small:
+          $ref: "#/components/schemas/ThumbnailRef"
+        large:
+          $ref: "#/components/schemas/ThumbnailRef"
+    PhotoPayload:
+      type: object
+      description: |
+        Collection `photos` (B9), at most 16 KiB: one picture or video. Its bytes are a blob of
+        the space (`sha256`), and so are its thumbnails (`small` for the grid, about 400 pixels
+        on the longer side, `large` for the screen, about 1600); the entity lists all three in
+        `blob_refs`. The phone makes the thumbnails and reads EXIF while it backs up (it decodes
+        what its camera writes, HEIC and videos included); other clients may ask the server
+        (`analyzePhoto`) for plaintext pictures. `width`, `height` and `orientation` describe
+        the stored pixels; thumbnails are upright already.
+
+        Backup: the phone uploads only pictures whose SHA-256 no `photos` entity of the space
+        names yet, so a picture backed up twice is one entity, and the same picture in two
+        spaces is two blobs (deduplication stays within a space).
+
+        Places are personal data. A copy of a photo in a shared space (a shared album) leaves
+        out `location`, and is made from a file whose EXIF place was removed, unless the user
+        chose to keep the place for that album.
+
+        Merge rule: every field by `field_clock`; a deletion wins over an edit. The trash: as
+        for files, `trashed_at`, and a client deletes photos trashed more than 30 days ago.
+      required: [sha256, size]
+      properties:
+        sha256:
+          $ref: "#/components/schemas/Sha256"
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1099511627776
+        media_type:
+          type: string
+          maxLength: 255
+        file_name:
+          type: string
+          maxLength: 255
+          description: The name the camera gave the file, for exports.
+        taken_at:
+          $ref: "#/components/schemas/PhotoTakenAt"
+        width:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        orientation:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: EXIF's orientation of the stored pixels; 1 is upright.
+        duration_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: A video's length.
+        camera:
+          $ref: "#/components/schemas/PhotoCamera"
+        location:
+          oneOf:
+            - $ref: "#/components/schemas/PhotoLocation"
+            - type: "null"
+        thumbnails:
+          $ref: "#/components/schemas/PhotoThumbnails"
+        favorite:
+          type: boolean
+        caption:
+          type: string
+          maxLength: 2000
+        trashed_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    AlbumPayload:
+      type: object
+      description: |
+        Collection `albums` (B9), at most 16 KiB. Its photos are `album_photos` entities of the
+        same space. A shared album is an album in a shared space (B7): the photos in it are
+        copies, as `photos` entities of that space with their own blobs. Deleting an album
+        deletes its `album_photos`, not the photos. Merge rule: every field by `field_clock`.
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        cover_photo_id:
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    AlbumPhotoPayload:
+      type: object
+      description: |
+        Collection `album_photos` (B9), at most 4 KiB: one photo of the space in one album.
+        Adding is a put, removing a deletion, so that two devices adding photos to one album
+        never conflict. The entity's id is a UUIDv5 of the album's and the photo's ids (the
+        album's id as the namespace), so that two devices adding the same photo make the same
+        entity; the order is `added_at`, or `taken_at` of the photo as the album shows it.
+      required: [album_id, photo_id]
+      properties:
+        album_id:
+          $ref: "#/components/schemas/Id"
+        photo_id:
+          $ref: "#/components/schemas/Id"
+        added_at:
+          $ref: "#/components/schemas/Timestamp"
+    PhotoAnalysis:
+      type: object
+      required: [media_type, width, height, thumbnails]
+      description: |
+        What `analyzePhoto` read and made: the fields of a `PhotoPayload` that come from the
+        picture. Fields the picture does not have are absent.
+      properties:
+        media_type:
+          type: string
+        width:
+          type: integer
+          minimum: 1
+        height:
+          type: integer
+          minimum: 1
+        orientation:
+          type: integer
+          minimum: 1
+          maximum: 8
+        taken_at:
+          $ref: "#/components/schemas/PhotoTakenAt"
+        camera:
+          $ref: "#/components/schemas/PhotoCamera"
+        location:
+          $ref: "#/components/schemas/PhotoLocation"
+        thumbnails:
+          type: object
+          required: [small, large]
+          properties:
+            small:
+              $ref: "#/components/schemas/ThumbnailRef"
+            large:
+              $ref: "#/components/schemas/ThumbnailRef"
 
     UploadRequest:
       type: object

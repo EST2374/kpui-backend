@@ -15,6 +15,12 @@ public object KeyCodes {
 
     /** An envelope names a device or recovery key that is not among the space's recipients. */
     public const val RECIPIENT_UNKNOWN: String = "keys.recipient_unknown"
+
+    /** A signature over keys is not the signer's signature over them. */
+    public const val SIGNATURE_INVALID: String = "keys.signature_invalid"
+
+    /** The account has no recovery key with a signing key, so nothing can be signed with it. */
+    public const val RECOVERY_KEY_MISSING: String = "keys.recovery_key_missing"
 }
 
 /** `DeviceKeysUpload`: a device's public keys, base64url. */
@@ -27,11 +33,19 @@ public data class DeviceKeysView(val deviceId: String, val accountId: String, va
 
 /** `RecoveryKeyUpload`. */
 @Serializable
-public data class RecoveryKeyUpload(val publicKey: String)
+public data class RecoveryKeyUpload(val publicKey: String, val signingKey: String? = null)
 
 /** `RecoveryKey`. */
 @Serializable
-public data class RecoveryKeyView(val publicKey: String, val createdAt: String)
+public data class RecoveryKeyView(val publicKey: String, val signingKey: String? = null, val createdAt: String)
+
+/** `KeySignatureUpload`: the calling device vouches for a device's keys or a recovery key. */
+@Serializable
+public data class KeySignatureUpload(val subject: String, val subjectId: String, val signer: String, val signature: String)
+
+/** `KeySignature`: who vouched for a recipient's keys. */
+@Serializable
+public data class KeySignatureView(val signer: String, val signerId: String, val signature: String, val createdAt: String)
 
 /** `EnvelopeUpload`: a space key wrapped for one recipient. */
 @Serializable
@@ -77,6 +91,8 @@ public data class KeyRecipient(
     val encryptionKey: String,
     val signingKey: String? = null,
     val hasCurrentKey: Boolean,
+    /** The signatures of other recipients of the same space over these keys. */
+    val signatures: List<KeySignatureView> = emptyList(),
 )
 
 /** `SpaceKeys`: the encryption state of a space. */

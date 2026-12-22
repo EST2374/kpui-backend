@@ -5,6 +5,21 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B12, second part: device verification. A device that checked another recipient's public
+  keys signs them, and the server keeps the signature (`POST /api/v1/keys/signatures`,
+  `signKeys`); `getSpaceKeys` lists with each recipient the signatures of the space's other
+  recipients, so that a device wraps a space key only for keys someone it trusts vouches for,
+  instead of for whatever the server lists. The signed bytes are fixed in the contract and
+  name the subject's kind, id, account and keys. A recovery key may carry a signing key
+  (`signing_key` in `setRecoveryKey`), with which a new device vouches for itself once the
+  user entered the secret. The server verifies each signature (Ed25519 from the JDK, no new
+  dependency; 422 `keys.signature_invalid`), takes signatures only about keys of the caller's
+  account or of accounts it shares a space with, and shows none made by a signed-out device;
+  trust itself is decided on the devices. Signatures are in the export and go with the keys,
+  the account, or the last space two accounts shared. Migration `V11__key_signatures`.
+  Contract 0.11.0: `signKeys`, `KeySignature`, `KeyRecipient.signatures`,
+  `RecoveryKey.signing_key`, problem codes `keys.signature_invalid` and
+  `keys.recovery_key_missing`.
 - Keys (B12), found by testing the first part: on PostgreSQL, two devices wrapping a key for
   the same new device at once (what happens whenever a device is added), a device setting its
   keys twice at once, and two rotations to one key id answered 500; each is now one statement

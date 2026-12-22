@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Starts the image with Compose on SQLite, on PostgreSQL and with blobs in S3 (SeaweedFS), and
 # checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of
-# a picture, backs up and restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building
-# the image; it catches what the tests cannot, such as a JDK module missing from the jlink
-# runtime or a container setting that breaks the SQLite driver.
+# a picture, checks a signature over a device's keys, backs up and restores, and goes unready
+# (503) while PostgreSQL or S3 is down. CI runs it after building the image; it catches what the
+# tests cannot, such as a JDK module missing from the jlink runtime or a container setting that
+# breaks the SQLite driver.
 #
 #   deploy/smoke-test.sh          (uses port 8080 on localhost; removes its volumes afterwards)
 #
@@ -82,6 +83,41 @@ photo() {
     || { echo "the server cannot make thumbnails" >&2; return 1; }
 }
 
+b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+
+# Sets random encryption keys and the signing key of the Ed25519 key in file $2 for the device
+# with the access token $1.
+device_keys() {
+  curl -sf -o /dev/null -X PUT -H "Authorization: Bearer $1" -H 'Content-Type: application/json' localhost:8080/api/v1/devices/current/keys \
+    -d '{"encryption_key":"'"$(head -c 32 /dev/urandom | b64url)"'","signing_key":"'"$(openssl pkey -in "$2" -pubout -outform DER | tail -c 32 | b64url)"'"}' \
+    || { echo "setting device keys failed" >&2; return 1; }
+}
+
+# A second device of the account sets keys, and the first vouches for them with a signature made
+# by OpenSSL: Ed25519 in the image's runtime (B12; jdk.crypto.ec on JDK 21).
+verify_device() {
+  local dir body second device account keys
+  dir="$(mktemp -d)"
+  openssl genpkey -algorithm ed25519 -out "$dir/first.pem"
+  openssl genpkey -algorithm ed25519 -out "$dir/second.pem"
+  body="$(curl -sf -H 'Content-Type: application/json' localhost:8080/api/v1/auth/login \
+    -d '{"username":"admin","password":"smoke-test-password","device":{"name":"Second device","platform":"linux"}}')" \
+    || { echo "signing in a second device failed" >&2; return 1; }
+  second="$(sed -E 's/.*"access_token":"([^"]+)".*/\1/' <<<"$body")"
+  device_keys "$access" "$dir/first.pem"
+  device_keys "$second" "$dir/second.pem"
+  keys="$(curl -sf -H "Authorization: Bearer $second" localhost:8080/api/v1/devices/current/keys)"
+  device="$(sed -E 's/.*"device_id":"([^"]+)".*/\1/' <<<"$keys")"
+  account="$(sed -E 's/.*"account_id":"([^"]+)".*/\1/' <<<"$keys")"
+  printf 'kpui-key-signature-v1\ndevice\n%s\n%s\n%s\n%s\n' "$device" "$account" \
+    "$(sed -E 's/.*"encryption_key":"([^"]+)".*/\1/' <<<"$keys")" "$(sed -E 's/.*"signing_key":"([^"]+)".*/\1/' <<<"$keys")" >"$dir/message"
+  openssl pkeyutl -sign -rawin -inkey "$dir/first.pem" -in "$dir/message" -out "$dir/signature"
+  curl -sf -o /dev/null -H "Authorization: Bearer $access" -H 'Content-Type: application/json' localhost:8080/api/v1/keys/signatures \
+    -d '{"subject":"device","subject_id":"'"$device"'","signer":"device","signature":"'"$(b64url <"$dir/signature")"'"}' \
+    || { echo "the server does not take a device's signature" >&2; return 1; }
+  rm -rf "$dir"
+}
+
 # The server's VAPID key for push (B10), made at its first start: elliptic curves in the image.
 vapid_key() {
   curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
@@ -129,6 +165,7 @@ run() {
   ready 200
   first_account "$@"
   photo
+  verify_device
   backup_and_restore
   if docker compose "$@" config --services | grep -qx postgres; then
     docker compose "$@" stop postgres

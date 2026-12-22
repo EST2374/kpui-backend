@@ -290,7 +290,25 @@ adds the keys (`sync/Keys.kt`), and the server never holds a secret:
   entities written before stay plaintext until a device writes them again.
 - **New devices and members** get the current key from any device that holds it: it wraps
   the key for recipients that have no envelope yet. A device checks the new recipient's keys
-  before it wraps (device verification, next part); the server only offers the list.
+  before it wraps (device verification, below); the server only offers the list.
+- **Device verification.** The list of recipients comes from the server, and a server that
+  added a key of its own to it would be handed the space key. So a device wraps only for keys
+  that someone it trusts vouches for. A device that checked another one's keys (the user
+  compared a code on both screens, or scanned a QR code) signs them with its Ed25519 key and
+  stores the signature (`POST /api/v1/keys/signatures`, table `key_signatures`); the key state
+  lists, per recipient, the signatures of the space's other recipients. The signed bytes are
+  fixed by the contract (the tag's description): a first line `kpui-key-signature-v1`, the
+  subject's kind, its id, its account's id and its two keys, so that keys cannot be passed off
+  as another device's or another account's. A recovery key may carry a signing key of its
+  own, made from the same secret: a device vouches for the recovery key, and a new device on
+  which the user enters the secret signs itself with it, which the account's other devices
+  accept without the user walking to each. Trust is the devices' matter: each checks the
+  signatures itself and follows them from a key it trusts (its own, the recovery key's, one
+  the user compared). The server verifies a signature only to keep rubbish out of the list
+  (the JDK's Ed25519, no new dependency), shows a member only signers of the same space, and
+  shows nothing a signed-out device signed. Signatures go with the keys they are about or
+  were made with: when a session is purged, a recovery key replaced, an account erased, or
+  two accounts share no space any more.
 - **Rotation.** When a recipient that holds the current key is gone (a device signed out, a
   member left, was removed or erased), the key state says `rotation_needed`; the owner's device
   makes a new key for the remaining recipients, and the gone ones' envelopes are dropped.

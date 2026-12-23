@@ -8,6 +8,9 @@ needs the texts and records listed at the end.
 The commands are run from a clone of this repository on the server. There is no published
 image yet (the first release is on the roadmap), so the image is built there.
 
+To try the apps against a server of your own first, without a domain or Docker, see
+"On a laptop" at the end.
+
 ## What you need
 
 - **A Linux host in the EU** (or in a country with an adequacy decision). One vCPU, 2 GB of
@@ -384,3 +387,39 @@ operator is the controller and needs, before the first account:
 
 These texts must be checked by someone who knows the law; this guide is engineering advice,
 not legal advice.
+
+## On a laptop
+
+For trying the apps and watching what they do, the server also runs on a Linux computer without
+Docker, a domain or root. It needs systemd and Java 21 or newer:
+
+```sh
+scripts/laptop.sh install
+```
+
+builds it, installs it for your user and adds "kpui Server" to the menu. That entry starts the
+server and opens the live view (below) in the browser; its menu also stops it. The same from a
+terminal: `~/.local/share/kpui-backend/laptop.sh start --open`, `stop`, `status`, `logs`. Run
+`install` again after an update; what is stored stays, in `~/.local/share/kpui-backend/data`,
+also after `uninstall`. The server does not start with the computer unless you say so
+(`systemctl --user enable kpui-backend`).
+
+The server answers only the computer itself, over plain HTTP. A phone reaches it over a USB cable
+with USB debugging on: `start` (or "Connect the attached phone" in the entry's menu) has `adb` lead
+the phone's `localhost:8080` to it. In the app's Sync page enter that address and the account you
+made in the live view. Without the cable the app keeps working and syncs the next time. Over Wi-Fi
+or from outside, the apps insist on HTTPS, which is what the rest of this guide sets up.
+
+It is no place for the only copy of anything: back it up with
+`KPUI_DATA_DIR=~/.local/share/kpui-backend/data ~/.local/share/kpui-backend/app/bin/kpui-backend admin backup <file>`,
+or move to a real host.
+
+## The live view
+
+With `KPUI_LIVE_VIEW=true` (off by default; `scripts/laptop.sh` turns it on) the server has a page
+at `/live`. An admin signs in there like on any other device and sees the server at work: the
+requests as they are answered, the own devices and which are connected, and the own notes and other
+items as they arrive. Of other accounts it shows only that they asked for something, not which
+device and never what. On a public server leave it off unless you want to look: the page is
+reachable by everyone, though it shows nothing without an admin's password. A reverse proxy must
+not buffer `/api/v1/server/requests` either, as with `/api/v1/events`.

@@ -27,7 +27,7 @@ public const val PUSH_BODY_LIMIT: Long = 16L * 1024 * 1024
 
 /**
  * The routes of the contract's `spaces` and `sync` tags. The events stream sends a comment
- * every [heartbeat], so that proxies keep it open, and ends when the device is signed out.
+ * when it opens and every [heartbeat], so that proxies keep it open, and ends when the device is signed out.
  * The server must have Ktor's SSE plugin installed.
  */
 public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 25.seconds) {
@@ -43,10 +43,12 @@ public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 
                 val principal = call.principal
                 val account = principal.accountId.toString()
                 var spaces = engine.readableSpaces(principal.accountId)
+                // The first one goes out at once: only then does the client see that the stream is
+                // open, and that a pull from now on misses nothing.
                 val ticks = flow<Any?> {
                     while (true) {
-                        delay(heartbeat)
                         emit(null)
+                        delay(heartbeat)
                     }
                 }
                 engine.streaming(principal.sessionId.toString()) {

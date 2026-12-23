@@ -53,6 +53,7 @@ public fun main(args: Array<String>) {
         oidcConfig = config.oidc,
         feedbackConfig = config.feedback,
         chatConfig = config.chat,
+        liveView = config.liveView,
     )
 
     commandLine.admin?.let { command ->
@@ -70,6 +71,7 @@ public fun main(args: Array<String>) {
         services.auth.renewSetupToken()?.let { token ->
             println("No account exists yet. Register the first one, an admin, with this setup token (valid 24 hours):")
             println("  $token")
+            if (config.liveView) println("In a browser: http://localhost:${config.port}/live#setup=$token")
         }
     }
 

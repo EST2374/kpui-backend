@@ -163,4 +163,10 @@ class ServerConfigTest {
         assertEquals(listOf("invite", "--admin"), CommandLine.parse(arrayOf("--dev", "admin", "invite", "--admin")).admin)
         assertFailsWith<IllegalArgumentException> { CommandLine.parse(arrayOf("admin")) }
     }
+
+    @Test
+    fun theLiveViewIsOffUntilTurnedOn() {
+        assertEquals(false, ServerConfig.load(CommandLine(), emptyMap()).liveView)
+        assertEquals(true, ServerConfig.load(CommandLine(), mapOf("KPUI_LIVE_VIEW" to "true")).liveView)
+    }
 }

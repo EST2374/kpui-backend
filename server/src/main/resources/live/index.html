@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>kpui server</title>
+  <link rel="icon" href="/live/icon.svg">
+  <link rel="stylesheet" href="/live/live.css">
+  <script src="/live/live.js" defer></script>
+</head>
+<body>
+  <noscript><p class="notice">This page needs JavaScript to show what the server does.</p></noscript>
+
+  <main id="sign-in" class="sign-in" hidden>
+    <form id="form" class="card">
+      <img src="/live/icon.svg" alt="" width="48" height="48">
+      <h1 id="form-title">Sign in</h1>
+      <p id="form-text" class="dim">With an admin account of this server.</p>
+      <label id="token-row" hidden>Setup token
+        <input id="token" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Username
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+      </label>
+      <label id="name-row" hidden>Your name
+        <input id="name" autocomplete="name" maxlength="64">
+      </label>
+      <label>Password
+        <input id="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      </label>
+      <label id="code-row" hidden>Code from your authenticator app
+        <input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="64">
+      </label>
+      <p id="form-error" class="error" role="alert" hidden></p>
+      <button id="submit" class="primary">Sign in</button>
+      <button id="switch" type="button" class="link">First start? Create the first account</button>
+    </form>
+  </main>
+
+  <div id="live" hidden>
+    <header>
+      <img src="/live/icon.svg" alt="" width="32" height="32">
+      <h1>kpui server</h1>
+      <p id="state" class="state" role="status"><span class="dot"></span><span id="state-text">Connecting</span></p>
+      <span class="grow"></span>
+      <span id="account" class="dim"></span>
+      <button id="sign-out">Sign out</button>
+    </header>
+
+    <dl id="tiles" class="tiles">
+      <div><dt>Running for</dt><dd id="uptime">–</dd></div>
+      <div><dt>Apps connected</dt><dd id="connected">–</dd></div>
+      <div><dt>Database</dt><dd id="database">–</dd></div>
+      <div><dt>Memory in use</dt><dd id="memory">–</dd></div>
+    </dl>
+
+    <div class="columns">
+      <section class="card stored" aria-labelledby="stored-title">
+        <h2 id="stored-title">Stored on this server</h2>
+        <div id="collections" class="chips" role="group" aria-label="What to show"></div>
+        <ul id="items" class="items"></ul>
+        <p id="items-more" class="dim" hidden></p>
+        <div id="empty" class="empty" hidden>
+          <p><strong>Nothing here yet.</strong></p>
+          <p>On the phone, open Notes, then Sync, and sign in with the server address <code class="address"></code> and the account you use here. Every note then shows up on this page as it arrives.</p>
+        </div>
+      </section>
+
+      <div class="side">
+        <section class="card" aria-labelledby="devices-title">
+          <h2 id="devices-title">Your devices</h2>
+          <ul id="devices" class="devices"></ul>
+          <details>
+            <summary>Connect a phone</summary>
+            <p>Plug it in by USB with USB debugging on; the start script (<code>scripts/laptop.sh</code>) then makes the phone's <code class="address"></code> lead to this server. In the app choose Sync and enter that address, your username and your password.</p>
+          </details>
+        </section>
+
+        <section class="card" aria-labelledby="requests-title">
+          <div class="title-row">
+            <h2 id="requests-title">Requests</h2>
+            <label class="check"><input id="show-own" type="checkbox"> This page's too</label>
+          </div>
+          <ol id="requests" class="requests"></ol>
+          <p id="requests-empty" class="dim">Waiting for the first request of an app.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

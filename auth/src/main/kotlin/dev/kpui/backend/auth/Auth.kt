@@ -64,6 +64,9 @@ public object AuthCodes {
     /** An API token without the scope the route needs, or on a route only devices may use. */
     public const val SCOPE_MISSING: String = "auth.scope_missing"
 
+    /** The route is for admins, and the account is none. */
+    public const val ADMIN_REQUIRED: String = "auth.admin_required"
+
     /** The account has [Auth.MAX_API_TOKENS] API tokens already. */
     public const val TOO_MANY_TOKENS: String = "auth.too_many_tokens"
 

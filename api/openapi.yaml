@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.16.0
+  version: 0.17.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -20,7 +20,7 @@ info:
     QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
     a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
-    `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14).
+    `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14). 0.17.x: the live view.
 
     Contacts are also served over CardDAV (RFC 6352) and calendars over CalDAV (RFC 4791) for
     every other app, from the same entities: `/.well-known/carddav` and `/.well-known/caldav`
@@ -53,6 +53,13 @@ tags:
       them to the platform (Android's Credential Manager, a browser's
       `PublicKeyCredential.parseCreationOptionsFromJSON`) and back as they are. Passkeys are
       discoverable and verify the user, so signing in needs no username and no TOTP code.
+  - name: server
+    description: |
+      How the server itself is doing, for whoever runs it: the live view (the page `/live`,
+      which is no part of this contract) reads these routes. They need a device of an admin
+      account; a member and every API token get a 403 (`auth.admin_required`,
+      `auth.scope_missing`). Off until the operator turns the live view on
+      (`kpui.live-view.enabled`); these routes then answer 404.
   - name: feedback
     description: |
       Feedback from the apps for people without a GitHub account (kpui's
@@ -1582,8 +1589,9 @@ paths:
         Each `changed` event carries a `ChangeEvent` (a space and its new sequence) and no
         content; the client pulls. A `spaces` event carries a `SpaceEvent`: the account joined,
         left or was removed from a space, its role or the space's name changed, or the space was
-        deleted; the client lists its spaces again and drops the entities of spaces it lost. A comment line every 25 seconds keeps proxies from closing
-        the stream.
+        deleted; the client lists its spaces again and drops the entities of spaces it lost. A comment line, sent when
+        the stream opens and every 25 seconds, tells the client that it is open and keeps
+        proxies from closing it.
       responses:
         "200":
           description: The event stream.
@@ -2167,6 +2175,54 @@ paths:
           $ref: "#/components/responses/UnprocessableContent"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/server/status:
+    get:
+      operationId: getServerStatus
+      tags: [server]
+      summary: Since when the server runs, on what, and who is connected.
+      responses:
+        "200":
+          description: The state at this moment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/server/requests:
+    get:
+      operationId: streamRequests
+      tags: [server]
+      summary: A Server-Sent Events stream of the requests the server answers.
+      description: |
+        Starts with the last requests (at most 200, from memory, none from before the server's
+        start), oldest first, and goes on with each one as it is answered. Each `request` event
+        carries a `RequestSummary`, which holds what the server's own log holds and, for the
+        admin's own devices, which one it was; never a path, a query, content or an address. A
+        stream (`streamEvents` or this one) is a request that is answered when it ends. A
+        comment line, sent when the stream opens and every 25 seconds, tells the client that it
+        is open and keeps proxies from closing it; it ends when the device is signed out.
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Lines of `event:` and `data:`; the data of a `request` event is a `RequestSummary` as JSON.
+              x-event-data:
+                $ref: "#/components/schemas/RequestSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/feedback:
     post:
@@ -2831,6 +2887,66 @@ components:
           $ref: "#/components/schemas/Id"
         created_at:
           $ref: "#/components/schemas/Timestamp"
+
+    ServerStatus:
+      type: object
+      required: [started_at, database, database_bytes, memory_bytes, accounts, connected_devices, connected_others]
+      properties:
+        started_at:
+          $ref: "#/components/schemas/Timestamp"
+        database:
+          type: string
+          description: Extensible.
+          enum: [sqlite, postgresql]
+        database_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: What the database takes, without files and photos.
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: What the server's objects take in memory (the Java heap in use).
+        accounts:
+          type: integer
+          minimum: 1
+        connected_devices:
+          type: array
+          description: The admin's own devices with an events stream open, so the apps in use right now.
+          items:
+            $ref: "#/components/schemas/Id"
+        connected_others:
+          type: integer
+          minimum: 0
+          description: How many devices of other accounts have one open.
+    RequestSummary:
+      type: object
+      required: [at, method, route, status, duration_ms, from]
+      properties:
+        at:
+          $ref: "#/components/schemas/Timestamp"
+        method:
+          type: string
+        route:
+          type: string
+          description: |
+            The route's template as this contract writes it (`/api/v1/devices/{device_id}`), or
+            `unmatched` for a path the server does not serve.
+        status:
+          type: integer
+        duration_ms:
+          type: number
+          minimum: 0
+        from:
+          type: string
+          description: |
+            Who asked: the admin's own account, another one, or nobody signed in. Extensible.
+          enum: [own, other, nobody]
+        device_id:
+          allOf:
+            - $ref: "#/components/schemas/Id"
+          description: The device or API token that asked; only for `own`.
 
     Device:
       type: object

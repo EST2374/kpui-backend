@@ -108,6 +108,8 @@ public class Services(
     chatConfig: ChatConfig? = null,
     /** The homeserver's administration; null: its API as [chatConfig] says. Tests pass a fake. */
     homeserver: Homeserver? = null,
+    /** Whether an admin may watch the server at `/live`. */
+    liveView: Boolean = false,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -141,6 +143,9 @@ public class Services(
 
     /** Feedback from the apps, passed on as issues. */
     public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
+
+    /** What an admin sees of the running server, or null while the operator has it off. */
+    public val live: LiveView? = if (liveView) LiveView(db, auth, sync, clock) else null
 
     /** Export and erasure of accounts. */
     public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, dav, feedback))
@@ -181,7 +186,7 @@ public fun Application.kpuiModule(services: Services) {
         generate { HexFormat.of().formatHex(ByteArray(12).also(random::nextBytes)) }
         replyToHeader(HttpHeaders.XRequestId)
     }
-    install(RequestLogging)
+    install(RequestLogging) { live = services.live }
     installProblems()
     install(RequestBodyLimit) {
         bodyLimit { call ->
@@ -212,5 +217,6 @@ public fun Application.kpuiModule(services: Services) {
         services.chat.install(this, services.auth)
         services.dav.install(this, services.auth)
         services.feedback.install(this, services.trustForwardedHeaders)
+        liveViewRoutes(services.live, services.auth, services.eventsHeartbeat)
     }
 }

@@ -67,7 +67,8 @@ empty: no feedback service), KPUI_FEEDBACK_GITHUB_TOKEN (or KPUI_FEEDBACK_GITHUB
 KPUI_FEEDBACK_GITHUB_API, KPUI_FEEDBACK_PER_HOUR, KPUI_FEEDBACK_PER_HOUR_TOTAL and
 KPUI_FEEDBACK_CONTACT_RETENTION, KPUI_CHAT_URL (the Matrix homeserver's address for the apps;
 empty: none), KPUI_CHAT_HOMESERVER (its address for this server), KPUI_CHAT_SERVER_NAME and
-KPUI_CHAT_TOKEN (or KPUI_CHAT_TOKEN_FILE)."""
+KPUI_CHAT_TOKEN (or KPUI_CHAT_TOKEN_FILE), KPUI_LIVE_VIEW (true: an admin may watch the server
+at /live)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -125,6 +126,8 @@ public data class ServerConfig(
     val feedback: FeedbackConfig? = null,
     /** The Matrix homeserver beside the server, or null while its address is not set. */
     val chat: ChatConfig? = null,
+    /** Whether an admin may watch the server at `/live`. */
+    val liveView: Boolean = false,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -176,6 +179,7 @@ public data class ServerConfig(
             "KPUI_CHAT_HOMESERVER" to "kpui.chat.homeserver",
             "KPUI_CHAT_SERVER_NAME" to "kpui.chat.server-name",
             "KPUI_CHAT_TOKEN" to "kpui.chat.token",
+            "KPUI_LIVE_VIEW" to "kpui.live-view.enabled",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -266,6 +270,7 @@ public data class ServerConfig(
                     )
                 },
                 chat = chat(config),
+                liveView = config.getBoolean("live-view.enabled"),
             )
         }
 

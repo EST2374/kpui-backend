@@ -93,7 +93,9 @@ continue without a named item, take the first open one whose dependencies have l
 - **The contract comes first.** A route, a field or a collection exists in `api/openapi.yaml`
   before it exists in code, on the same branch. Tests check every response against the
   contract (`testing/`'s validator); a route that the contract does not describe fails them.
-  Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`). Route tests
+  Within `/api/v1`, changes are additive only (see the workspace's `AGENTS.md`). Every change
+  raises `info.version` and `ContractVersion.CURRENT`; a new operation documents the 426
+  (`ClientOutdated`). See "Versions" in `docs/architecture.md`. Route tests
   use `serverTest { }` (in `server`'s tests), whose `client` fails on any response outside the
   contract; `ContractCoverageTest` checks that served routes and the contract agree, with
   `api/not-implemented.txt` for what is still to come. CardDAV and CalDAV below `/dav/` are the

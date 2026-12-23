@@ -112,6 +112,8 @@ public class Services(
     liveView: Boolean = false,
     /** The port for the own network, for the live view to show; null while it is off. */
     homeNetwork: HomeNetwork? = null,
+    /** The oldest contract whose apps are served; tests raise it. */
+    public val oldestContract: ContractVersion = ContractVersion.OLDEST,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -190,6 +192,7 @@ public fun Application.kpuiModule(services: Services) {
     }
     install(RequestLogging) { live = services.live }
     installProblems()
+    install(ContractVersions) { oldest = services.oldestContract }
     install(RequestBodyLimit) {
         bodyLimit { call ->
             val path = call.request.path()

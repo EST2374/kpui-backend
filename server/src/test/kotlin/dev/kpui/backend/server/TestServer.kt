@@ -63,6 +63,7 @@ fun serverTest(
     chatConfig: ChatConfig? = null,
     homeserver: Homeserver? = null,
     liveView: Boolean = false,
+    oldestContract: ContractVersion = ContractVersion.OLDEST,
     /** Where blobs are kept; null: files in a temporary directory. */
     blobStore: BlobStore? = null,
     /** Where uploads in progress are written; null: a temporary directory. */
@@ -76,7 +77,7 @@ fun serverTest(
             blobStore = blobStore ?: FileBlobStore(Files.createTempDirectory("kpui-blobs")),
             uploadsDir = uploadsDir ?: Files.createTempDirectory("kpui-uploads"),
             blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig, oidcConfig = oidcConfig,
-            feedbackConfig = feedbackConfig, issueTracker = issueTracker, chatConfig = chatConfig, homeserver = homeserver, liveView = liveView,
+            feedbackConfig = feedbackConfig, issueTracker = issueTracker, chatConfig = chatConfig, homeserver = homeserver, liveView = liveView, oldestContract = oldestContract,
         )
         testApplication {
             application { kpuiModule(services) }

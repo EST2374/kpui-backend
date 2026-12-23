@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.18.0
+  version: 0.19.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -2922,6 +2922,27 @@ components:
           type: integer
           minimum: 0
           description: How many devices of other accounts have one open.
+        home_network:
+          $ref: "#/components/schemas/HomeNetworkStatus"
+    HomeNetworkStatus:
+      type: object
+      description: |
+        The server's encrypted port for the devices of its own network; missing while it is off. No
+        authority vouches for its certificate: a client shows the code of the one it meets there,
+        and the user compares.
+      required: [addresses, code]
+      properties:
+        addresses:
+          type: array
+          description: Where the server is reached now, such as `https://192.168.1.5:8443`; none without a network.
+          items:
+            type: string
+            format: uri
+        code:
+          type: string
+          pattern: "^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$"
+          description: |
+            The first 80 bits of the SHA-256 of the certificate (DER), in Crockford's base 32.
     RequestSummary:
       type: object
       required: [at, method, route, status, duration_ms, from]

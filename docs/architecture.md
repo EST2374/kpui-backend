@@ -596,4 +596,12 @@ mail.
 - Retention: a job in the server (`privacy/Retention.kt`) runs at start and then daily and
   removes tombstones, remembered mutation results, and ended sessions and invites past their
   periods (`kpui.retention`).
-- TLS ends at a reverse proxy (Caddy in `deploy/compose.caddy.yaml`).
+- TLS ends at a reverse proxy (Caddy in `deploy/compose.caddy.yaml`). The exception is the port
+  for the own network (`server/HomeNetwork.kt`, off by default), for a computer without a domain,
+  where no authority issues a certificate: the server signs one itself (EC P-256, written with the
+  JDK alone) and keeps it in `home-network.p12` in the data directory, readable by its owner. An app
+  that meets it shows the first 80 bits of its SHA-256 as a code; the user compares it with the one
+  in the live view, and the app then accepts this certificate and no other, whatever address the
+  server has. It is trust on first use with something to compare. The live view answers 404 there,
+  and the server refuses to start with the port and `trust-forwarded-headers` both on, as the port
+  is reached without a proxy.

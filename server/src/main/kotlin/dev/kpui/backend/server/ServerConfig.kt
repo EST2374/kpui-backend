@@ -68,7 +68,8 @@ KPUI_FEEDBACK_GITHUB_API, KPUI_FEEDBACK_PER_HOUR, KPUI_FEEDBACK_PER_HOUR_TOTAL a
 KPUI_FEEDBACK_CONTACT_RETENTION, KPUI_CHAT_URL (the Matrix homeserver's address for the apps;
 empty: none), KPUI_CHAT_HOMESERVER (its address for this server), KPUI_CHAT_SERVER_NAME and
 KPUI_CHAT_TOKEN (or KPUI_CHAT_TOKEN_FILE), KPUI_LIVE_VIEW (true: an admin may watch the server
-at /live)."""
+at /live), KPUI_HOME_NETWORK_PORT (HTTPS for the devices of your own network, with a certificate
+of the server's own; 0: off)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -128,6 +129,8 @@ public data class ServerConfig(
     val chat: ChatConfig? = null,
     /** Whether an admin may watch the server at `/live`. */
     val liveView: Boolean = false,
+    /** The port of [HomeNetwork], or null while it is off. */
+    val homeNetworkPort: Int? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -180,6 +183,7 @@ public data class ServerConfig(
             "KPUI_CHAT_SERVER_NAME" to "kpui.chat.server-name",
             "KPUI_CHAT_TOKEN" to "kpui.chat.token",
             "KPUI_LIVE_VIEW" to "kpui.live-view.enabled",
+            "KPUI_HOME_NETWORK_PORT" to "kpui.home-network.port",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -271,7 +275,19 @@ public data class ServerConfig(
                 },
                 chat = chat(config),
                 liveView = config.getBoolean("live-view.enabled"),
+                homeNetworkPort = homeNetworkPort(config),
             )
+        }
+
+        /** The home network's port: off with 0, and never together with a reverse proxy's headers. */
+        private fun homeNetworkPort(config: Config): Int? {
+            val port = config.getInt("home-network.port")
+            if (port == 0) return null
+            require(port in 1..65535 && port != config.getInt("http.port")) { "kpui.home-network.port is a port of its own, or 0" }
+            // Whoever comes in there directly could write any address into the header, and be
+            // another client to the sign-in limits every time.
+            require(!config.getBoolean("http.trust-forwarded-headers")) { "kpui.home-network.port is for a server without a reverse proxy: turn kpui.http.trust-forwarded-headers off" }
+            return port
         }
 
         /** The Matrix homeserver: off without its address; with one, people sign in there through this server. */

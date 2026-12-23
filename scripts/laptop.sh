@@ -128,7 +128,7 @@ wifi() {
     return
   fi
   start_server --no-phone "${@:2}"
-  say "A firewall on this computer has to let port $wanted in. In a network of strangers, turn this off again: laptop.sh wifi off"
+  say "A firewall on this computer has to let port $wanted in, and UDP port 5353 for the apps to find it. In a network of strangers, turn this off again: laptop.sh wifi off"
 }
 
 install_server() {

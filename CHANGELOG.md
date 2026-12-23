@@ -5,6 +5,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- The server can be found in the own network: while `kpui.home-network.port` is on, it answers
+  searches for `_kpui._tcp` over multicast DNS (UDP port 5353) with its port and its code, so the
+  apps need no address and find it again when the router gives it another one. It never speaks
+  unasked, and only answers devices in the same network. No new dependency.
 - A port for the devices of the own network, without a domain or a proxy: with
   `kpui.home-network.port` (`KPUI_HOME_NETWORK_PORT`; off by default) the server also speaks HTTPS
   there, with a certificate it makes itself and keeps. It has a short code, printed at the start

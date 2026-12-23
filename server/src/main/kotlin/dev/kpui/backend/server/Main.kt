@@ -17,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.system.exitProcess
 
@@ -84,6 +85,12 @@ public fun main(args: Array<String>) {
         // For the start script and people alike; neither the addresses nor the code are a secret.
         println("In your own network: ${home.addresses.joinToString(" or ").ifEmpty { "no network now, port ${home.port}" }}")
         println("The apps ask you to compare this code: ${home.code}")
+        try {
+            ServiceDiscovery(home).start()
+        } catch (e: IOException) {
+            // The apps still reach the server by its address.
+            log.warn("The apps cannot search for this server in the network: {}", e.message)
+        }
     }
 
     val server = httpServer(services, config.host, config.port, homeNetwork)

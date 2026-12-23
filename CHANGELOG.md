@@ -5,6 +5,11 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Passwords can be changed: with the present one from any signed-in device, which may sign all
+  others out with it, and for a forgotten one on the server's command line with
+  `admin reset-password` (`scripts/laptop.sh password <username>`), which can turn a lost
+  authenticator app off as well. Contract 0.22.0: `changePassword`.
+- `kpui-backend admin ...` prints its answer only, without the log lines of the database around it.
 - Apps and servers of different age understand each other: every answer names the contract the
   server serves in the header `Kpui-Contract`, and an app that names its own and is older than
   the server takes gets a 426 with `client.outdated` and `oldest_contract`. Nothing is refused

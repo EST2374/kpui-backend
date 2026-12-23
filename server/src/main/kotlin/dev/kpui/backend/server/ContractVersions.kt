@@ -25,7 +25,7 @@ public data class ContractVersion(val major: Int, val minor: Int, val patch: Int
         public const val HEADER: String = "Kpui-Contract"
 
         /** The contract this server serves. A test compares it with `api/openapi.yaml`. */
-        public val CURRENT: ContractVersion = ContractVersion(0, 21, 0)
+        public val CURRENT: ContractVersion = ContractVersion(0, 22, 0)
 
         /**
          * The oldest contract whose apps this server still serves. Changes only add, so it stays

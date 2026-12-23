@@ -1,0 +1,13 @@
+<!-- `kpui-backend admin ...`: a person or a script reads what it answers, so only trouble is
+     logged, and not between the answer's lines. -->
+<configuration>
+  <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder>
+      <pattern>%-5level %msg%n</pattern>
+    </encoder>
+  </appender>
+  <root level="WARN">
+    <appender-ref ref="console"/>
+  </root>
+</configuration>

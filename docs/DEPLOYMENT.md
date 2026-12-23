@@ -102,6 +102,10 @@ Further accounts come from invites: an admin makes one in the app (Sync, "Invite
 live view, or on the server with
 `docker compose ... exec server /opt/kpui-backend/bin/kpui-backend admin invite`.
 
+Someone who forgot their password gets a new one there with `admin reset-password <username>`,
+and with `--totp-off` when the phone with the authenticator app is gone too. Nobody else can: the
+server sends no mail.
+
 ### Another reverse proxy
 
 If the host already runs nginx, Traefik or another proxy, leave `compose.caddy.yaml` out and
@@ -435,6 +439,9 @@ another machine that answers in its place. The app asks once and then trusts thi
   another one with another code, and the apps ask again.
 
 From outside your network the apps need a domain, which is what the rest of this guide sets up.
+
+Whoever forgot the password sets a new one with
+`~/.local/share/kpui-backend/laptop.sh password <username>`.
 
 It is no place for the only copy of anything: back it up with
 `KPUI_DATA_DIR=~/.local/share/kpui-backend/data ~/.local/share/kpui-backend/app/bin/kpui-backend admin backup <file>`,

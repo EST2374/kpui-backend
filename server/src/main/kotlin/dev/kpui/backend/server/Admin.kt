@@ -20,7 +20,8 @@ public object AdminCommand {
         val flags = args.filter { it.startsWith("--") }.toSet()
         val words = args.filterNot { it.startsWith("--") }
         val role = if ("--admin" in flags) Roles.ADMIN else Roles.MEMBER
-        val unknown = flags - "--admin"
+        val allowed = if (words.firstOrNull() == "reset-password") "--totp-off" else "--admin"
+        val unknown = flags - allowed
         if (unknown.isNotEmpty()) {
             err.println("Unknown option: ${unknown.first()}")
             return 2
@@ -31,16 +32,30 @@ public object AdminCommand {
                     err.println("Usage: kpui-backend admin create-user <username> <display name> [--admin]")
                     return 2
                 }
-                // From standard input, not an argument: arguments show in the process list.
-                val password = System.console()?.readPassword("Password for ${words[1]}: ")?.let(::String)
-                    ?: input.readLine()
-                if (password == null) {
-                    err.println("No password on standard input")
-                    return 2
-                }
+                val password = password(words[1], input, err) ?: return 2
                 try {
                     val account = auth.createAccount(words[1], words[2], password, role)
                     out.println("Created ${account.role} ${account.username}")
+                    0
+                } catch (e: IllegalArgumentException) {
+                    err.println(e.message)
+                    1
+                }
+            }
+            "reset-password" -> {
+                if (words.size != 2) {
+                    err.println("Usage: kpui-backend admin reset-password <username> [--totp-off]")
+                    return 2
+                }
+                if (auth.findAccount(words[1]) == null) {
+                    err.println("There is no account ${words[1]}")
+                    return 1
+                }
+                val password = password(words[1], input, err) ?: return 2
+                try {
+                    val totpOff = "--totp-off" in flags
+                    auth.resetPassword(words[1], password, totpOff)
+                    out.println("${words[1]} has the new password" + if (totpOff) " and signs in without a code" else "")
                     0
                 } catch (e: IllegalArgumentException) {
                     err.println(e.message)
@@ -108,6 +123,13 @@ public object AdminCommand {
             }
         }
     }
+}
+
+/** Asks for a password on standard input, not as an argument: arguments show in the process list. */
+private fun password(username: String, input: BufferedReader, err: PrintStream): String? {
+    val password = System.console()?.readPassword("Password for $username: ")?.let(::String) ?: input.readLine()
+    if (password == null) err.println("No password on standard input")
+    return password
 }
 
 /** The development accounts of `dev/seed.conf`, made by `--dev` where they do not exist yet. */

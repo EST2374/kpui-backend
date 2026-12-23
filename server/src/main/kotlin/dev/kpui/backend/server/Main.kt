@@ -36,6 +36,7 @@ public fun main(args: Array<String>) {
     }
     // Before the first logger exists: development logs are lines for people, not JSON.
     if (commandLine.dev) System.setProperty("logback.configurationFile", "logback-dev.xml")
+    else if (commandLine.admin != null) System.setProperty("logback.configurationFile", "logback-admin.xml")
     val log = LoggerFactory.getLogger("dev.kpui.backend.server")
 
     val config = ServerConfig.load(commandLine)

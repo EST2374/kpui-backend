@@ -177,6 +177,12 @@ public data class ConfirmPassword(val password: String) {
     override fun toString(): String = "ConfirmPassword"
 }
 
+/** `PasswordChange`: the password of the account and the one to have from now on. */
+@Serializable
+public data class PasswordChange(val password: String, val newPassword: String, val signOutOthers: Boolean = false) {
+    override fun toString(): String = "PasswordChange(signOutOthers=$signOutOthers)"
+}
+
 /** `TotpStatus`: whether the account signs in with a TOTP code. */
 @Serializable
 public data class TotpStatus(val enabled: Boolean, val enabledAt: String? = null, val recoveryCodesLeft: Int = 0)

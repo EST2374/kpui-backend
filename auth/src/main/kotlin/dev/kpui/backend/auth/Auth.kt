@@ -129,7 +129,7 @@ public class Auth(
      * was right, so that `auth.totp_required` tells nobody without it whether TOTP is on.
      */
     public suspend fun login(username: String, password: String, device: DeviceInfo, totpCode: String? = null): SessionView {
-        val account = db.read { findAccount(it, username.lowercase()) }
+        val account = db.read { findAccount(it, usernameOf(username)) }
         val hash = account?.let { found -> db.read { passwordHash(it, found.id) } }
         if (!passwords.verify(password, hash) || account == null) throw unauthorized(AuthCodes.INVALID_CREDENTIALS, "Wrong username or password.")
         val outcome = db.write { connection ->
@@ -150,16 +150,17 @@ public class Auth(
 
     /** Creates an account with an invite (or the setup token) and signs the device in. */
     public suspend fun register(request: RegisterRequest): SessionView {
+        val username = usernameOf(request.username)
         val inviteHash = Tokens.hash(request.inviteToken)
         db.read { findInvite(it, inviteHash) } ?: throw inviteInvalid()
-        if (db.read { findAccount(it, request.username) } != null) throw usernameTaken()
+        if (db.read { findAccount(it, username) } != null) throw usernameTaken()
         val hash = passwords.hash(request.password)
         return db.write { connection ->
             // Again inside the transaction: another request may have used the invite meanwhile.
             val role = findInvite(connection, inviteHash) ?: throw inviteInvalid()
-            if (findAccount(connection, request.username) != null) throw usernameTaken()
+            if (findAccount(connection, username) != null) throw usernameTaken()
             connection.update("UPDATE invites SET used_at = ? WHERE token_hash = ?", now(), inviteHash)
-            val account = insertAccount(connection, request.username, request.displayName, hash, role)
+            val account = insertAccount(connection, username, request.displayName, hash, role)
             createSession(connection, account, request.device)
         }
     }
@@ -535,17 +536,18 @@ public class Auth(
     /** Creates an account directly (the command line, the development seed). */
     public suspend fun createAccount(username: String, displayName: String, password: String, role: String): AccountRecord {
         require(role in Roles.ALL) { "Unknown role: $role" }
-        require(USERNAME.matches(username)) { "A username has 2 to 32 characters: a-z, 0-9, '.', '_' and '-', starting with a letter or digit" }
+        val kept = usernameOf(username)
+        require(USERNAME.matches(kept)) { "A username has 2 to 32 characters: letters from a to z, digits, '.', '_' and '-', and starts with a letter or a digit" }
         require(password.length >= MIN_PASSWORD) { "A password has at least $MIN_PASSWORD characters" }
         val hash = passwords.hash(password)
         return db.write { connection ->
-            require(findAccount(connection, username) == null) { "The username $username is taken" }
-            insertAccount(connection, username, displayName, hash, role)
+            require(findAccount(connection, kept) == null) { "The username $kept is taken" }
+            insertAccount(connection, kept, displayName, hash, role)
         }
     }
 
-    /** The account named [username], if there is one. */
-    public suspend fun findAccount(username: String): AccountRecord? = db.read { findAccount(it, username) }
+    /** The account named [username], in capital or small letters, if there is one. */
+    public suspend fun findAccount(username: String): AccountRecord? = db.read { findAccount(it, usernameOf(username)) }
 
     /** Makes an invite token for an account with [role]; only its hash is stored. */
     public suspend fun createInvite(role: String = Roles.MEMBER, createdBy: UUID? = null): String {
@@ -797,7 +799,10 @@ public class Auth(
     )
 
     public companion object {
-        /** What `RegisterRequest.username` allows. */
+        /** [typed] as usernames are kept and compared: in small letters, so that "Anna" and "anna" are one account. */
+        public fun usernameOf(typed: String): String = typed.lowercase()
+
+        /** What a username is, once [usernameOf] made it small. */
         public val USERNAME: Regex = Regex("^[a-z0-9][a-z0-9._-]{1,31}$")
 
         /** The shortest password (`RegisterRequest.password`). */

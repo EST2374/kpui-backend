@@ -106,14 +106,14 @@ function showForm(first) {
   creating = first;
   $("form-title").textContent = first ? "Create the first account" : "Sign in";
   $("form-text").textContent = first
-    ? "It is an admin and yours. The apps on your devices sign in with the same username and password."
+    ? "It is yours, and it may manage this server. The apps on your devices sign in with the same username and password."
     : "With an admin account of this server.";
   $("submit").textContent = first ? "Create account" : "Sign in";
   $("switch").textContent = first ? "I have an account" : "First start? Create the first account";
   $("token-row").hidden = $("name-row").hidden = !first;
+  for (const id of ["username-hint", "name-hint", "password-hint"]) $(id).hidden = !first;
   $("token").required = $("name").required = first;
   $("password").autocomplete = first ? "new-password" : "current-password";
-  $("password").minLength = first ? 10 : 0;
   $("code-row").hidden = true;
   showError();
 }
@@ -123,28 +123,63 @@ function showError(message) {
   $("form-error").hidden = !message;
 }
 
+const MIN_PASSWORD = 10;
+
+/** What to change about the new account, in plain words, or null when the server will take it. */
+function problemOf(username, name, password) {
+  const strange = username.match(/[^a-z0-9._-]/u)?.[0];
+  if (strange) {
+    const what = /\s/u.test(strange) ? "spaces" : `the character ${strange}`;
+    return ["username", `A username cannot have ${what}. Use letters from a to z, digits, dots, _ or - instead.`];
+  }
+  if (username.length < 2) return ["username", "This username is too short. Use at least 2 characters."];
+  if (username.length > 32) return ["username", "This username is too long. Use at most 32 characters."];
+  if (!/^[a-z0-9]/.test(username)) return ["username", "Start the username with a letter or a digit."];
+  if (!name) return ["name", "Enter your name, as people read it."];
+  if (password.length < MIN_PASSWORD) {
+    const missing = MIN_PASSWORD - password.length;
+    return ["password", `This password is too short. Add at least ${missing} more ${missing === 1 ? "character" : "characters"}.`];
+  }
+  return null;
+}
+
+/** The username as the server keeps it: without the spaces around it, in small letters. */
+function smallUsername() {
+  $("username").value = $("username").value.trim().toLowerCase();
+  return $("username").value;
+}
+
+/** What the form calls the fields of a request. */
+const FIELDS = { username: "Username", display_name: "Your name", password: "Password", invite_token: "Setup token", totp_code: "Code" };
+
 const MESSAGES = {
   "auth.invalid_credentials": "The username or the password is wrong.",
   "auth.totp_required": "This account needs the code from your authenticator app too.",
   "auth.totp_invalid": "The code is wrong or was used already.",
-  "auth.invite_invalid": "The first account exists already, or the setup token is too old: restart the server for a new one.",
-  "auth.username_taken": "This username is taken.",
-  "auth.admin_required": "This account is no admin of this server, so it cannot watch it.",
+  "auth.invite_invalid": "This page was opened with an old setup token, or the first account exists already. If you have an account, sign in. If not, stop the server and start it again.",
+  "auth.username_taken": "Another account has this username. Choose a different one.",
+  "auth.admin_required": "This account may not watch the server. Sign in with the first account, or with another admin's.",
 };
 
 function messageFor(error) {
   if (!(error instanceof Refused)) return "The server does not answer. Is it running?";
   const field = error.fields?.[0];
-  return MESSAGES[error.code] || (field ? `${field.field}: ${field.message}` : error.message);
+  return MESSAGES[error.code] || (field ? `${FIELDS[field.field] ?? field.field} ${field.message}.` : error.message);
 }
 
 async function submitForm(event) {
   event.preventDefault();
-  $("submit").disabled = true;
   showError();
   const device = { name: "Live view", platform: "web" };
-  const username = $("username").value.trim();
+  const username = smallUsername();
   const password = $("password").value;
+  const problem = creating && problemOf(username, $("name").value.trim(), password);
+  if (problem) {
+    showError(problem[1]);
+    $(problem[0]).focus();
+    return;
+  }
+  $("submit").disabled = true;
   try {
     const answer = creating
       ? await post("/api/v1/auth/register", { invite_token: $("token").value.trim(), username, display_name: $("name").value.trim(), password, device })
@@ -155,6 +190,8 @@ async function submitForm(event) {
       throw new Refused(403, { code: "auth.admin_required" });
     }
     writeSession(session);
+    // The first account exists now: signing out leads to signing in, not to making it again.
+    setup = null;
     $("password").value = $("code").value = $("token").value = "";
     watch();
   } catch (error) {
@@ -565,6 +602,7 @@ function duration(millis) {
 // ---- start ----
 
 $("form").addEventListener("submit", submitForm);
+$("username").addEventListener("change", smallUsername);
 $("switch").addEventListener("click", () => showForm(!creating));
 $("sign-out").addEventListener("click", signOut);
 $("show-own").addEventListener("change", showRequests);
@@ -572,7 +610,7 @@ for (const element of document.querySelectorAll(".address")) element.textContent
 
 // The start script opens the page with the setup token in the fragment, which browsers send to
 // no server; it leaves the address at once, so that it stays out of the history.
-const setup = new URLSearchParams(location.hash.slice(1)).get("setup");
+let setup = new URLSearchParams(location.hash.slice(1)).get("setup");
 if (location.hash) history.replaceState(null, "", location.pathname);
 
 // A page nobody looks at asks for nothing and holds no connection.

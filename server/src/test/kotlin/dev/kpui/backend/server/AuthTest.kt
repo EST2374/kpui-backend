@@ -88,6 +88,22 @@ class AuthTest {
     }
 
     @Test
+    fun capitalLettersInAUsernameAreSmallOnes() = serverTest {
+        suspend fun register(username: String) = post(
+            "/api/v1/auth/register",
+            """{"invite_token":"${services.auth.createInvite()}","username":"$username","display_name":"EST","password":"long-enough-password","device":{"name":"Laptop","platform":"linux"}}""",
+        )
+        val response = register("EST_2374")
+        assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+        assertEquals("est_2374", response.body<SessionView>().account.username)
+        assertEquals(AuthCodes.USERNAME_TAKEN, register("Est_2374").problem().code)
+
+        for (typed in listOf("est_2374", "EST_2374", "Est_2374")) {
+            assertEquals(HttpStatusCode.OK, login(typed, "long-enough-password").status, typed)
+        }
+    }
+
+    @Test
     fun anInviteExpires() = serverTest {
         val invite = services.auth.createInvite()
         clock.advance(Duration.ofDays(8))

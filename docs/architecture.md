@@ -77,7 +77,7 @@ server ──► notes, files, photos, pim, push, oidc, chat, feedback, privacy 
 
 ## Authentication and devices
 
-- **Accounts** have a username, a display name, an Argon2id password hash and a role (`admin`
+- **Accounts** have a username (kept in small letters, so that `Anna` and `anna` are one account), a display name, an Argon2id password hash and a role (`admin`
   or `member`). No e-mail address is needed. The first account comes from a one-time setup
   token printed at the first start (or `kpui-backend admin create-user`); others join with an
   invite token an admin makes. So a family installation needs no mail server and keeps no

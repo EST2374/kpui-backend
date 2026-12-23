@@ -42,6 +42,7 @@ contract is served; `api/not-implemented.txt` lists those of later items as they
 | Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
 | Back up / restore an installation (compose files after the directory, relative to `deploy/`) | `deploy/backup.sh <dir> [files...]` / `deploy/restore.sh <dir> [files...]` |
 | Copy the SQLite database while the server runs / make every device resync after a restore | `kpui-backend admin backup <file>` / `kpui-backend admin renew-epoch` |
+| Back up now into the server's own backups, with files and photos (`KPUI_BACKUPS=true`) | `kpui-backend admin backup` |
 | Run the image behind Caddy with TLS for a domain (`docs/DEPLOYMENT.md`) | `docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build` |
 | The smoke test with an image already built as `kpui-backend:dev` | `KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh` |
 | Run the image with blobs in S3 (SeaweedFS beside it) | `docker compose -f deploy/compose.yaml -f deploy/compose.s3.yaml up --build` |

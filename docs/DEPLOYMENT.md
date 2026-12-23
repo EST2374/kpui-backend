@@ -315,6 +315,10 @@ and in `/etc/systemd/journald.conf`, `MaxRetentionSec=14day`, then restart `dock
 
 ## Backups
 
+(A server on SQLite with the file store can also back itself up every day, into a folder on the same
+host: `KPUI_BACKUPS=true`, see "On a laptop". It replaces nothing below, as it leaves the host only
+if you copy it.)
+
 `deploy/backup.sh` writes a consistent backup of the running installation into a new
 directory: SQLite through the server's own copy (`admin backup`), PostgreSQL through
 `pg_dump`, then the blobs of the file store as `blobs.tar`. Blobs are named by their content
@@ -357,8 +361,11 @@ deploy/restore.sh /tmp/restore/var/backups/kpui/<date> compose.yaml compose.cadd
 `deploy/restore.sh` stops the server, replaces the database, renews the server's epoch
 (`admin renew-epoch`) and starts it again. The epoch tells every device that the server went
 back in time: each one resyncs in full on its next pull and sends again what the server lost,
-instead of trusting sync tokens that point past the restored data. Changes made between the
-backup and the restore survive only on the devices that made them. The homeserver goes back to
+instead of trusting sync tokens that point past the restored data. The apps do so from contract
+0.23.0 on; **older ones delete from the device what the restored server does not have**, so update
+them first, or keep them from syncing. A device whose sign-in was renewed after the backup has to be
+signed in again, and goes on with what it had. What was deleted between the backup and the restore
+comes back. The homeserver goes back to
 the same moment: messages sent since are gone from it, and a Matrix device added since has to
 sign in again.
 
@@ -443,9 +450,25 @@ From outside your network the apps need a domain, which is what the rest of this
 Whoever forgot the password sets a new one with
 `~/.local/share/kpui-backend/laptop.sh password <username>`.
 
-It is no place for the only copy of anything: back it up with
-`KPUI_DATA_DIR=~/.local/share/kpui-backend/data ~/.local/share/kpui-backend/app/bin/kpui-backend admin backup <file>`,
-or move to a real host.
+### Its backups
+
+The server backs itself up once a day, or as soon as it runs again, and before an update changes its
+database. A backup is a folder with the database, the files and photos and the certificate; the live
+view shows when the last one was made. All of the last two days are kept, then one a day for seven
+days, then one a week for three weeks. Files and photos that did not change take no space again.
+
+```sh
+~/.local/share/kpui-backend/laptop.sh restore          # which there are
+~/.local/share/kpui-backend/laptop.sh restore <name>   # put one back
+~/.local/share/kpui-backend/laptop.sh backup /run/media/you/stick
+```
+
+- `restore` backs up what is there first, so a mistake can be undone the same way. What the apps got
+  since the backup comes back from them; an app that says it is signed out has to be signed in again.
+- The backups lie on the same disk as the data. They help against mistakes, not against a broken or
+  stolen computer: for that, back up to a stick now and then as above, or set `KPUI_BACKUPS_DIR` in
+  `server.env` to a folder on another disk. They are not encrypted, so mind who gets the stick.
+- `KPUI_BACKUPS=false` in `server.env` turns them off.
 
 ## The live view
 

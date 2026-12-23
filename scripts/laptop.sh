@@ -8,6 +8,9 @@
 #   ... phone                     let phones attached since then reach it
 #   ... wifi on|off               let phones in the same network reach it, encrypted, or no longer
 #   ... password <username>       give an account a new password when the old one is forgotten
+#   ... backup [folder]           back up now, as the server does by itself every day; into the
+#                                 folder, which may be on a USB stick, if one is named
+#   ... restore [backup]          put back a backup: its name or its folder; without one, list them
 #   ... status | logs             how it is, and what it writes
 #   ... stop                      stop it; what is stored stays
 #   ... uninstall                 remove the program and the menu entry; what is stored stays
@@ -39,6 +42,20 @@ number() {
 }
 
 port() { number KPUI_HTTP_PORT 8080; }
+
+# Where the server keeps its backups.
+backups_dir() {
+  local set=""
+  [[ -f "$settings" ]] && set="$(sed -n 's/^KPUI_BACKUPS_DIR=//p' "$settings" | tail -n 1 | sed 's/^"\(.*\)"$/\1/')"
+  printf '%s' "${set:-$home/data/backups}"
+}
+
+# Runs an administration command of the server on its data, whether it runs or not.
+admin() {
+  [[ -x "$home/app/bin/kpui-backend" ]] || fail "Not installed yet: scripts/laptop.sh install"
+  JAVA_HOME="$(java_home)" KPUI_DATA_DIR="$home/data" KPUI_BACKUPS=true KPUI_BACKUPS_DIR="${backups_to:-$(backups_dir)}" \
+    "$home/app/bin/kpui-backend" admin "$@"
+}
 
 is_running() { systemctl --user --quiet is-active "$unit"; }
 
@@ -132,6 +149,66 @@ wifi() {
   say "A firewall on this computer has to let port $wanted in, and UDP port 5353 for the apps to find it. In a network of strangers, turn this off again: laptop.sh wifi off"
 }
 
+backup() {
+  local backups_to=""
+  if [[ $# -ge 1 ]]; then
+    [[ -d "$1" ]] || fail "There is no folder $1."
+    backups_to="$(cd "$1" && pwd)/kpui-backups"
+  fi
+  admin backup
+}
+
+list_backups() {
+  local dir name found=0
+  dir="$(backups_dir)"
+  for name in "$dir"/????-??-??T??????Z; do
+    [[ -f "$name/kpui.db" ]] || continue
+    ((found++)) || say "Backups in $dir, the time in the name is UTC:"
+    say "  $(basename "$name")"
+  done
+  ((found)) || fail "There is no backup in $dir yet."
+  say "Put one back with: $home/laptop.sh restore <name>"
+}
+
+# Puts back the backup $1. What is stored now is backed up first, so this can be undone the same
+# way; apps that are signed in send again what they have and the backup lacks.
+restore() {
+  local from="$1" data="$home/data" was_running=0 aside
+  [[ -d "$from" ]] || from="$(backups_dir)/$1"
+  [[ -f "$from/kpui.db" ]] || fail "There is no backup $1. The ones there are: $home/laptop.sh restore"
+  mkdir -p "$data"
+  # Copied before anything else: backing up what is there now may remove the oldest backup.
+  rm -rf "$data/restoring"
+  mkdir -m 700 "$data/restoring"
+  cp "$from/kpui.db" "$data/restoring/kpui.db"
+  if [[ -d "$from/blobs" ]]; then
+    # Links take no space, and files and photos never change. Another disk needs a copy.
+    cp -Rl "$from/blobs" "$data/restoring/blobs" 2>/dev/null || { rm -rf "$data/restoring/blobs"; cp -R "$from/blobs" "$data/restoring/blobs"; }
+  fi
+  if is_running; then
+    was_running=1
+    systemctl --user stop "$unit"
+  fi
+  if [[ -f "$data/kpui.db" ]] && ! admin backup 2>/dev/null; then
+    aside="$home/data-before-restore-$(date -u +%Y-%m-%dT%H%M%SZ)"
+    mkdir -m 700 "$aside"
+    say "What was stored cannot be backed up. It is in $aside now; delete it when nothing is missing."
+    cp "$data"/kpui.db* "$aside/"
+    [[ ! -d "$data/blobs" ]] || mv "$data/blobs" "$aside/blobs"
+  fi
+  # The old database's other files belong to it; beside the restored one they would be replayed
+  # into it. Uploads begun since start again.
+  rm -rf "$data/kpui.db" "$data/kpui.db-wal" "$data/kpui.db-shm" "$data/blobs" "$data/uploads"
+  mv "$data/restoring/kpui.db" "$data/kpui.db"
+  [[ ! -d "$data/restoring/blobs" ]] || mv "$data/restoring/blobs" "$data/blobs"
+  rmdir "$data/restoring"
+  # The phones know the certificate that is there now; the backup's is for a computer without one.
+  [[ -f "$data/home-network.p12" || ! -f "$from/home-network.p12" ]] || cp "$from/home-network.p12" "$data/home-network.p12"
+  admin renew-epoch >/dev/null
+  if ((was_running)); then start_server --no-phone; fi
+  say "Restored $(basename "$from"). An app that asks for it has to be signed in again; what it has and the backup lacks then comes back."
+}
+
 install_server() {
   local repo java
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -169,6 +246,7 @@ Environment="JAVA_OPTS=-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
 Environment="KPUI_DATA_DIR=$home/data"
 Environment=KPUI_HTTP_HOST=127.0.0.1
 Environment=KPUI_LIVE_VIEW=true
+Environment=KPUI_BACKUPS=true
 EnvironmentFile=-$settings
 ExecStart="$home/app/bin/kpui-backend"
 Restart=on-failure
@@ -211,7 +289,7 @@ ENTRY
   systemctl --user daemon-reload
   ((was_running)) && systemctl --user start "$unit"
   say "Installed. Start it from the menu (\"kpui Server\") or with: $home/laptop.sh start --open"
-  say "What it stores is in $home/data; settings are in $settings."
+  say "What it stores is in $home/data, with a backup of every day in $(backups_dir); settings are in $settings."
 }
 
 start_server() {
@@ -256,10 +334,11 @@ case "${1:-}" in
     say "Stopped."
     ;;
   password)
-    [[ -x "$home/app/bin/kpui-backend" ]] || fail "Not installed yet: scripts/laptop.sh install"
     [[ $# -ge 2 ]] || fail "Whose? $home/laptop.sh password <username> [--totp-off]"
-    JAVA_HOME="$(java_home)" KPUI_DATA_DIR="$home/data" "$home/app/bin/kpui-backend" admin reset-password "${@:2}"
+    admin reset-password "${@:2}"
     ;;
+  backup) backup "${@:2}" ;;
+  restore) if [[ $# -ge 2 ]]; then restore "$2"; else list_backups; fi ;;
   status) systemctl --user status --no-pager "$unit" ;;
   logs) journalctl --user --unit "$unit" --lines 100 --follow ;;
   uninstall)

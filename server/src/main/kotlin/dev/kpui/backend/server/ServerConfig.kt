@@ -9,6 +9,7 @@ import dev.kpui.backend.blobs.S3Config
 import dev.kpui.backend.chat.ChatConfig
 import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.db.DatabaseConfig
+import dev.kpui.backend.db.Dialect
 import dev.kpui.backend.feedback.FeedbackConfig
 import dev.kpui.backend.oidc.OidcClient
 import dev.kpui.backend.oidc.OidcConfig
@@ -44,8 +45,9 @@ Administration, on the configured database, instead of serving:
   admin reset-password <username> [--totp-off]
                    give an account a new password, read from standard input, when the old one is
                    forgotten; --totp-off also turns its authenticator app off
+  admin backup     back up now, as the server does by itself every day (kpui.backups)
   admin backup <file>
-                   copy the SQLite database to a new file while the server runs
+                   copy only the SQLite database to a new file while the server runs
   admin renew-epoch
                    after restoring a backup: make every device resync in full
   admin feedback-contacts
@@ -72,7 +74,8 @@ KPUI_FEEDBACK_CONTACT_RETENTION, KPUI_CHAT_URL (the Matrix homeserver's address 
 empty: none), KPUI_CHAT_HOMESERVER (its address for this server), KPUI_CHAT_SERVER_NAME and
 KPUI_CHAT_TOKEN (or KPUI_CHAT_TOKEN_FILE), KPUI_LIVE_VIEW (true: an admin may watch the server
 at /live), KPUI_HOME_NETWORK_PORT (HTTPS for the devices of your own network, with a certificate
-of the server's own; 0: off)."""
+of the server's own; 0: off), KPUI_BACKUPS (true: the server backs itself up every day; SQLite
+only) and KPUI_BACKUPS_DIR (where to; empty: backups in the data directory)."""
 
         /** Parses [args]; throws [IllegalArgumentException] with a message for people. */
         public fun parse(args: Array<String>): CommandLine {
@@ -134,6 +137,8 @@ public data class ServerConfig(
     val liveView: Boolean = false,
     /** The port of [HomeNetwork], or null while it is off. */
     val homeNetworkPort: Int? = null,
+    /** Where the server keeps the [Backups] it makes of itself, or null while it makes none. */
+    val backupsDir: Path? = null,
 ) {
     public companion object {
         /** Environment variables and the settings they override. */
@@ -187,6 +192,8 @@ public data class ServerConfig(
             "KPUI_CHAT_TOKEN" to "kpui.chat.token",
             "KPUI_LIVE_VIEW" to "kpui.live-view.enabled",
             "KPUI_HOME_NETWORK_PORT" to "kpui.home-network.port",
+            "KPUI_BACKUPS" to "kpui.backups.enabled",
+            "KPUI_BACKUPS_DIR" to "kpui.backups.dir",
         )
 
         /** Loads the settings for [commandLine], with [environment] over everything else. */
@@ -279,7 +286,16 @@ public data class ServerConfig(
                 chat = chat(config),
                 liveView = config.getBoolean("live-view.enabled"),
                 homeNetworkPort = homeNetworkPort(config),
+                backupsDir = backupsDir(config, url, dataDir),
             )
+        }
+
+        /** Where the backups go: nowhere while they are off, and only from SQLite with its files beside it. */
+        private fun backupsDir(config: Config, url: String, dataDir: Path): Path? {
+            if (!config.getBoolean("backups.enabled")) return null
+            require(Dialect.of(url) == Dialect.SQLITE) { "kpui.backups is for SQLite: back up PostgreSQL with pg_dump (deploy/backup.sh)" }
+            require(config.getString("blobs.store") == "file") { "kpui.backups cannot back up an S3 store: use deploy/backup.sh and the bucket's own backup" }
+            return config.getString("backups.dir").trim().ifEmpty { null }?.let { Path.of(it).toAbsolutePath().normalize() } ?: dataDir.resolve("backups")
         }
 
         /** The home network's port: off with 0, and never together with a reverse proxy's headers. */

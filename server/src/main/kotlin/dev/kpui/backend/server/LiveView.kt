@@ -55,6 +55,8 @@ public data class ServerStatus(
     val connectedOthers: Int,
     /** Null while the port for the own network is off. */
     val homeNetwork: HomeNetworkStatus? = null,
+    /** Null while the server makes no backups of itself. */
+    val backups: BackupsStatus? = null,
 )
 
 /** `HomeNetworkStatus`: where the devices of the own network reach the server, and what to compare. */
@@ -87,6 +89,7 @@ public class LiveView internal constructor(
     private val sync: SyncEngine,
     private val clock: Clock,
     private val homeNetwork: HomeNetwork? = null,
+    private val backups: Backups? = null,
 ) {
     private class Answered(
         val at: Instant,
@@ -125,6 +128,7 @@ public class LiveView internal constructor(
     internal suspend fun status(principal: Principal): ServerStatus {
         val streams = sync.openStreams()
         val runtime = Runtime.getRuntime()
+        val backedUp = backups?.status()
         return db.read { connection ->
             val own = connection.queryList("SELECT id FROM sessions WHERE account_id = ?", principal.accountId.toString()) { it.getString(1) }.toSet()
             ServerStatus(
@@ -141,6 +145,7 @@ public class LiveView internal constructor(
                 connectedDevices = streams.filter { it in own }.sorted(),
                 connectedOthers = streams.count { it !in own },
                 homeNetwork = homeNetwork?.let { HomeNetworkStatus(it.addresses, it.code) },
+                backups = backedUp,
             )
         }
     }

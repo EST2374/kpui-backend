@@ -199,7 +199,10 @@ One engine for every kind of data the apps keep offline. A module only defines a
   from a backup (its `epoch` changed), tombstones newer than the token were purged, the client
   asks for other collections than the token was made for, or the token cannot be read. The
   client then takes a full snapshot and drops local entities that are not in it, except
-  changes it has not pushed yet. A first sync and a snapshot leave tombstones out.
+  changes it has not pushed yet. After a restore (`restored: true`, another `epoch`) it drops
+  nothing: what is missing was lost, so it goes up again under the same ids, and the rest is
+  merged by `field_clock`, as revisions are used twice then. A client pulls before it pushes, or
+  a pending change with such a revision could overwrite another one unseen. A first sync and a snapshot leave tombstones out.
 - The token also remembers each space's `purged_seq` as it was, so that only a purge *after*
   the token resets it; a position below an older purge is the middle of a snapshot.
 - The space's sequence is read before its entities, and only entities up to it are returned:
@@ -613,6 +616,9 @@ mail.
   A restore changes the server's `epoch`, so that every client resyncs. Encrypted off-site
   copies with restic are described in the deployment guide (`docs/DEPLOYMENT.md`); the scripts
   are `deploy/backup.sh` and `deploy/restore.sh`, and the smoke test runs both.
+- A server that nobody administers backs itself up (`server/Backups.kt`, `kpui.backups`): a folder a
+  day with the database, hard links to the blobs, and the home network's certificate, also before
+  a migration of the schema. `scripts/laptop.sh restore` puts one back.
 - Retention: a job in the server (`privacy/Retention.kt`) runs at start and then daily and
   removes tombstones, remembered mutation results, and ended sessions and invites past their
   periods (`kpui.retention`).

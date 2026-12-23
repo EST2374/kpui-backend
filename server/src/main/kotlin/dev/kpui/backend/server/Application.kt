@@ -112,6 +112,8 @@ public class Services(
     liveView: Boolean = false,
     /** The port for the own network, for the live view to show; null while it is off. */
     homeNetwork: HomeNetwork? = null,
+    /** The backups the server makes of itself, or null while they are off. */
+    public val backups: Backups? = null,
     /** The oldest contract whose apps are served; tests raise it. */
     public val oldestContract: ContractVersion = ContractVersion.OLDEST,
 ) {
@@ -149,7 +151,7 @@ public class Services(
     public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
 
     /** What an admin sees of the running server, or null while the operator has it off. */
-    public val live: LiveView? = if (liveView) LiveView(db, auth, sync, clock, homeNetwork) else null
+    public val live: LiveView? = if (liveView) LiveView(db, auth, sync, clock, homeNetwork, backups) else null
 
     /** Export and erasure of accounts. */
     public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, dav, feedback))

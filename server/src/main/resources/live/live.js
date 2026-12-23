@@ -360,6 +360,7 @@ async function loadStatus(signal) {
   $("database").textContent = `${status.database === "sqlite" ? "SQLite" : status.database === "postgresql" ? "PostgreSQL" : status.database}, ${size(status.database_bytes)}`;
   $("memory").textContent = size(status.memory_bytes);
   showUptime();
+  showBackup();
   showDevices();
   showHome();
   showPeople();
@@ -373,6 +374,16 @@ function showHome() {
   if (!home) return;
   $("home-addresses").textContent = home.addresses.join(" or ") || "This computer is in no network now.";
   $("home-code").textContent = home.code;
+}
+
+/** When the server last backed itself up; that a try failed matters more than when the one before was. */
+function showBackup() {
+  const backups = status.backups;
+  $("backup-tile").hidden = !backups;
+  if (!backups) return;
+  $("backup").textContent = backups.failed ? "Failed, see the log" : backups.last_at ? moment(backups.last_at) : "None yet";
+  $("backup").classList.toggle("error", backups.failed);
+  $("backup-tile").title = `${backups.kept} kept`;
 }
 
 function showPeople() {

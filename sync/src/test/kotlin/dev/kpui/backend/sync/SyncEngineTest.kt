@@ -195,15 +195,15 @@ class SyncEngineTest {
         val token = pullAll(device).token
         ServerState.renewEpoch(db)
         val batch = pullAll(device, token)
-        assertTrue(batch.reset)
+        assertTrue(batch.reset && batch.restored)
         assertEquals(1, batch.changes.size, "the reset is a full snapshot")
-        assertFalse(pullAll(device, batch.token).reset)
+        assertFalse(pullAll(device, batch.token).let { it.reset || it.restored })
     }
 
     @Test
     fun aGarbledTokenResetsInsteadOfFailing() = SyncFixture.run {
         val device = device()
-        assertTrue(pullAll(device, "not-a-token").reset)
+        assertTrue(pullAll(device, "not-a-token").let { it.reset && !it.restored })
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.flywaydb.core.Flyway
+import java.nio.file.Path
 import java.sql.Connection
 
 /** The two databases the server runs on. */
@@ -86,6 +87,18 @@ public class Database private constructor(
         }
     }
 
+    /** Writes a consistent copy of an SQLite database to the new file [file], while it is in use. */
+    public suspend fun copyTo(file: Path) {
+        check(dialect == Dialect.SQLITE) { "PostgreSQL is backed up with pg_dump" }
+        read { connection ->
+            // VACUUM INTO reads one snapshot, whatever is written meanwhile.
+            connection.prepareStatement("VACUUM INTO ?").use {
+                it.setString(1, file.toString())
+                it.execute()
+            }
+        }
+    }
+
     /** Whether the database answers a trivial query within a second. */
     public suspend fun isReady(): Boolean = try {
         read { connection ->
@@ -103,6 +116,13 @@ public class Database private constructor(
      * dialect's own, if it has any. Run once at start, before serving.
      */
     public fun migrate() {
+        flyway().migrate()
+    }
+
+    /** Whether [migrate] would change a database that already holds something. */
+    public fun isOlderThanSchema(): Boolean = flyway().info().let { it.current() != null && it.pending().isNotEmpty() }
+
+    private fun flyway(): Flyway {
         val locations = buildList {
             add("classpath:db/migration/common")
             val dialectFolder = "db/migration/${dialect.migrationFolder}"
@@ -116,11 +136,10 @@ public class Database private constructor(
         } else {
             config.url
         }
-        Flyway.configure()
+        return Flyway.configure()
             .dataSource(url, config.user, config.password)
             .locations(*locations.toTypedArray())
             .load()
-            .migrate()
     }
 
     override fun close() {

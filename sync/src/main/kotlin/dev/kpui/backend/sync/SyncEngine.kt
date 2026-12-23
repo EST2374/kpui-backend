@@ -168,7 +168,7 @@ public class SyncEngine(
                 }
             }
             val purged = spaces.mapValues { it.value.purgedSeq }.filterValues { it > 0 }
-            ChangeBatch(out, SyncToken(epoch = epoch, collections = wanted, positions = positions, purged = purged).encode(), hasMore, reset)
+            ChangeBatch(out, SyncToken(epoch = epoch, collections = wanted, positions = positions, purged = purged).encode(), hasMore, reset, restored = previous != null && previous.epoch != epoch)
         }
     }
 

@@ -23,7 +23,7 @@ class ContractCoverageTest {
     private fun served(): List<ServedRoute> {
         lateinit var routes: List<ServedRoute>
         serverTest {
-            builder.application { routes = servedRoutes().filter { it.path != DAV_PATH } }
+            builder.application { routes = servedRoutes().filterNot { it.path.startsWith(DAV_PATH) } }
             builder.startApplication()
         }
         return routes

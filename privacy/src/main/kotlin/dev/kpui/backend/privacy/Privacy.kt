@@ -143,7 +143,7 @@ public class Privacy(
             push-subscriptions.json where the server sends push messages for your devices, if any
                                    registered an endpoint (without the encryption keys, which
                                    only that device can use)
-            contacts-removed.json  the addresses that contacts you deleted had for CardDAV apps, while
+            dav-removed.json       the addresses that contacts and calendar items you deleted had for other apps, while
                                    the server still tells those apps that they are gone
             chat.json              your Matrix id, if you ever opened the chat. Your messages are
                                    not here: the homeserver has them encrypted, and only your

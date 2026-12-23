@@ -32,33 +32,34 @@ public val ApplicationCall.principal: Principal
 
 /**
  * Which API tokens a group of routes takes (docs/architecture.md, "Authentication and
- * devices"). Devices may use every route; an API token needs [read] for the methods that only
- * read (`GET`, `HEAD` and WebDAV's `PROPFIND` and `REPORT`) and [write] for every other method. A null scope means that no token may do it, so
- * [DEVICES_ONLY], the default, keeps tokens away from everything that manages the account.
+ * devices"). Devices may use every route; an API token needs one of [read] for the methods that
+ * only read (`GET`, `HEAD` and WebDAV's `PROPFIND` and `REPORT`) and one of [write] for every
+ * other method. Without any scope no token may do it, so [DEVICES_ONLY], the default, keeps
+ * tokens away from everything that manages the account.
  */
 public class TokenAccess private constructor(
-    private val read: String?,
-    private val write: String?,
+    private val read: Set<String>,
+    private val write: Set<String>,
     private val anyToken: Boolean,
 ) {
-    /** The scope an API token needs for [method], or null if no token may use the route. */
-    internal fun allows(method: String, scopes: Set<String>): Boolean {
-        if (anyToken) return true
-        val needed = if (method in READING) read else write
-        return needed != null && needed in scopes
-    }
+    /** Whether an API token with [scopes] may call the route with [method]. */
+    internal fun allows(method: String, scopes: Set<String>): Boolean =
+        anyToken || (if (method in READING) read else write).any { it in scopes }
 
     public companion object {
         private val READING = setOf("GET", "HEAD", "PROPFIND", "REPORT")
 
         /** Devices only: the account, its devices, tokens, push, export and erasure. */
-        public val DEVICES_ONLY: TokenAccess = TokenAccess(null, null, anyToken = false)
+        public val DEVICES_ONLY: TokenAccess = TokenAccess(emptySet(), emptySet(), anyToken = false)
 
         /** Every API token, whatever its scopes (reading the account, which names its personal space). */
-        public val ANY_TOKEN: TokenAccess = TokenAccess(null, null, anyToken = true)
+        public val ANY_TOKEN: TokenAccess = TokenAccess(emptySet(), emptySet(), anyToken = true)
 
         /** API tokens with [read] for reading, and with [write] (if any token may) for changing. */
-        public fun scoped(read: String, write: String?): TokenAccess = TokenAccess(read, write, anyToken = false)
+        public fun scoped(read: String, write: String?): TokenAccess = TokenAccess(setOf(read), setOfNotNull(write), anyToken = false)
+
+        /** API tokens with at least one of [scopes], for reading only. */
+        public fun readingWithAnyOf(vararg scopes: String): TokenAccess = TokenAccess(scopes.toSet(), emptySet(), anyToken = false)
     }
 }
 
@@ -127,7 +128,7 @@ private val BASIC_CHALLENGE = mapOf(HttpHeaders.WWWAuthenticate to "Basic realm=
  * called with [principal]. With [limitPerSession], each device session also gets
  * [AuthLimits.perSession]; only routes whose contract documents a 429 may set it. [tokens] says
  * which API tokens may call them (none by default). With [basic] an API token may also come as
- * the password of HTTP Basic, the one way of signing in that every CardDAV client has.
+ * the password of HTTP Basic, the one way of signing in that every DAV client has.
  */
 public fun Route.authenticated(
     auth: Auth,

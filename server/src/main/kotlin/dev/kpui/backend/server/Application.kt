@@ -35,10 +35,11 @@ import dev.kpui.backend.photos.PhotoAnalyzer
 import dev.kpui.backend.photos.PhotosCollections
 import dev.kpui.backend.photos.PhotosConfig
 import dev.kpui.backend.photos.install
-import dev.kpui.backend.pim.AddressBooks
+import dev.kpui.backend.pim.CalendarsCollections
 import dev.kpui.backend.pim.ContactsCollections
 import dev.kpui.backend.pim.DAV_BODY_LIMIT
 import dev.kpui.backend.pim.DAV_PATH
+import dev.kpui.backend.pim.DavStore
 import dev.kpui.backend.pim.install
 import dev.kpui.backend.privacy.Privacy
 import dev.kpui.backend.privacy.Retention
@@ -80,7 +81,7 @@ public class Services(
     /** Whether a reverse proxy in front sets `X-Forwarded-For` (rate limits per client). */
     public val trustForwardedHeaders: Boolean = false,
     /** The collections of the feature modules. */
-    public val collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all + ContactsCollections.all),
+    public val collections: Collections = Collections(NotesCollections.all + FilesCollections.all + PhotosCollections.all + ContactsCollections.all + CalendarsCollections.all),
     /** How often the events stream sends a keep-alive comment. */
     public val eventsHeartbeat: kotlin.time.Duration = 25.seconds,
     /** How long the server keeps what it no longer needs. */
@@ -135,17 +136,17 @@ public class Services(
     /** Signing in to other servers of the installation with the accounts here (B15). */
     public val oidc: Oidc = Oidc(db, auth, clock, oidcConfig, nameOf = { id, username -> if (chat.enabled) chat.nameOf(id, username) else username })
 
-    /** Address books and contacts for CardDAV clients (B13). */
-    public val addressBooks: AddressBooks = AddressBooks(db, sync, clock)
+    /** Contacts for CardDAV clients (B13) and calendars for CalDAV clients (B14). */
+    public val dav: DavStore = DavStore(db, sync, clock)
 
     /** Feedback from the apps, passed on as issues. */
     public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
 
     /** Export and erasure of accounts. */
-    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, addressBooks, feedback))
+    public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, dav, feedback))
 
     /** The retention job; `main` starts it. */
-    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc, chat, addressBooks, feedback))
+    public val retention: Retention = Retention(auth, sync, clock, retentionConfig, blobs, spaces, listOf(push, keys, oidc, chat, dav, feedback))
 }
 
 /**
@@ -209,7 +210,7 @@ public fun Application.kpuiModule(services: Services) {
         services.push.install(this, services.auth, services.clock)
         services.oidc.install(this, services.auth)
         services.chat.install(this, services.auth)
-        services.addressBooks.install(this, services.auth)
+        services.dav.install(this, services.auth)
         services.feedback.install(this, services.trustForwardedHeaders)
     }
 }

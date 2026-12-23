@@ -40,8 +40,14 @@ public object Scopes {
     /** Change contacts and address books over CardDAV. */
     public const val CONTACTS_WRITE: String = "contacts:write"
 
+    /** Read calendars, events and tasks over CalDAV, and nothing else. */
+    public const val CALENDAR_READ: String = "calendar:read"
+
+    /** Change calendars, events and tasks over CalDAV. */
+    public const val CALENDAR_WRITE: String = "calendar:write"
+
     /** Every scope. */
-    public val ALL: Set<String> = setOf(SYNC_READ, SYNC_WRITE, CONTACTS_READ, CONTACTS_WRITE)
+    public val ALL: Set<String> = setOf(SYNC_READ, SYNC_WRITE, CONTACTS_READ, CONTACTS_WRITE, CALENDAR_READ, CALENDAR_WRITE)
 }
 
 /** `DeviceInfo`: how a device names itself when it signs in. */

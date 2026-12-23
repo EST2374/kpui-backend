@@ -64,7 +64,7 @@ class VCardTest {
         // In ASCII only, the umlaut's case counts.
         assertEquals(false, name("""<text-match collation="i;ascii-casemap">MÜLLER</text-match>"""))
         assertTrue(name("""<text-match collation="i;ascii-casemap">ANNA</text-match>"""))
-        assertTrue(runCatching { name("""<text-match collation="i;klingon">a</text-match>""") }.exceptionOrNull() is ContactFilter.UnknownCollation)
+        assertTrue(runCatching { name("""<text-match collation="i;klingon">a</text-match>""") }.exceptionOrNull() is UnknownCollation)
     }
 
     @Test

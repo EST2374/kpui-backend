@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Starts the image with Compose on SQLite, on PostgreSQL, with blobs in S3 (SeaweedFS) and with the
 # Matrix homeserver (signing in there, its backup, erasing an account there), and
-# checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of
-# a picture, checks a signature over a device's keys, stores a contact over CardDAV, backs up and
-# restores, and goes unready (503) while PostgreSQL or S3 is down. CI runs it after building the
-# image; it catches what the tests cannot, such as a JDK module missing from the jlink runtime or
-# a container setting that breaks the SQLite driver.
+# checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of a
+# picture, checks a signature over a device's keys, stores a contact over CardDAV and an event
+# over CalDAV, backs up and restores, and goes unready (503) while PostgreSQL or S3 is down. CI
+# runs it after building the image; it catches what the tests cannot, such as a JDK module missing
+# from the jlink runtime or a container setting that breaks the SQLite driver.
 #
 #   deploy/smoke-test.sh          (uses ports 8080 and 8008 on localhost; removes its volumes afterwards)
 #
@@ -137,6 +137,23 @@ contact() {
     | grep -q 'FN:Smoke Test' || { echo "CardDAV does not find the contact" >&2; return 1; }
 }
 
+# Stores a weekly event in Vienna's time over CalDAV, and finds one of its summer occurrences: the
+# time zones of the image's runtime (B14).
+event() {
+  local token calendar found
+  token="$(curl -sf -H "Authorization: Bearer $access" -H 'Content-Type: application/json' localhost:8080/api/v1/tokens \
+    -d '{"name":"Smoke test","scopes":["calendar:read","calendar:write"],"expires_in_days":1,"password":"smoke-test-password"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')"
+  calendar="$(curl -sfL -u "admin:$token" -X PROPFIND -H 'Depth: 0' localhost:8080/.well-known/caldav | grep -oE '/dav/principals/[^<]+' | head -1)"
+  calendar="${calendar/principals/calendars}smoke/"
+  curl -sf -o /dev/null -u "admin:$token" -X MKCALENDAR "localhost:8080$calendar" || { echo "making a calendar over CalDAV failed" >&2; return 1; }
+  printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:smoke\r\nDTSTART;TZID=Europe/Vienna:20260105T180000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n' \
+    | curl -sf -o /dev/null -u "admin:$token" -H 'Content-Type: text/calendar' --data-binary @- -X PUT "localhost:8080${calendar}smoke.ics" \
+    || { echo "storing an event over CalDAV failed" >&2; return 1; }
+  found="$(curl -sf -u "admin:$token" -X REPORT "localhost:8080$calendar" \
+    -d '<C:calendar-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><C:calendar-data><C:expand start="20260706T000000Z" end="20260707T000000Z"/></C:calendar-data></prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"><C:time-range start="20260706T160000Z" end="20260706T161500Z"/></C:comp-filter></C:comp-filter></C:filter></C:calendar-query>')"
+  grep -q 'DTSTART:20260706T160000Z' <<<"$found" || { echo "CalDAV does not find the event at 18:00 in Vienna" >&2; return 1; }
+}
+
 # The server's VAPID key for push (B10), made at its first start: elliptic curves in the image.
 vapid_key() {
   curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
@@ -234,6 +251,7 @@ run() {
   photo
   verify_device
   contact
+  event
   matrix=""
   if docker compose "$@" config --services | grep -qx matrix; then matrix_login; fi
   backup_and_restore

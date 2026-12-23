@@ -3,6 +3,9 @@ package dev.kpui.backend.sync
 import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.ServerState
 import dev.kpui.backend.db.update
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.Duration
@@ -78,6 +81,30 @@ class SyncEngineTest {
         val id = newId()
         engine.push(device.principal, listOf(put(device.space, id)))
         assertEquals(MutationResult.CONFLICT, engine.push(device.principal, listOf(put(device.space, id))).results.single().status)
+    }
+
+    @Test
+    fun ofTwoPushesAtTheSameMomentOneIsAConflict() = SyncFixture.run {
+        val devices = (1..6).map { device(name = "Device $it") }
+        val id = newId()
+        for (base in listOf<Long?>(null, 1, 2)) {
+            val statuses = coroutineScope {
+                devices.map { device ->
+                    async { engine.push(device.principal, listOf(put(device.space, id, text(device.principal.sessionId.toString()), base = base))).results.single().status }
+                }.awaitAll()
+            }
+            assertEquals(1, statuses.count { it == MutationResult.APPLIED }, "on base $base: $statuses")
+            assertEquals(5, statuses.count { it == MutationResult.CONFLICT }, "on base $base: $statuses")
+        }
+        assertEquals(3, pullAll(devices.first()).changes.single().rev)
+    }
+
+    @Test
+    fun aMutationSentTwiceAtTheSameMomentIsAppliedOnce() = SyncFixture.run {
+        val device = device()
+        val mutation = put(device.space, newId())
+        val results = coroutineScope { (1..6).map { async { engine.push(device.principal, listOf(mutation)).results.single() } }.awaitAll() }
+        assertEquals(setOf(1L), results.map { it.rev }.toSet())
     }
 
     @Test

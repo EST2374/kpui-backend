@@ -6,6 +6,7 @@ import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.core.invalidRequest
 import dev.kpui.backend.db.Database
+import dev.kpui.backend.db.Dialect
 import dev.kpui.backend.db.ServerState
 import dev.kpui.backend.db.queryList
 import dev.kpui.backend.db.queryOne
@@ -203,6 +204,7 @@ public class SyncEngine(
         val rejection = payloadProblem(mutation, payloadText)
         var event: ChangeEvent? = null
         val result = db.write { connection ->
+            lock(connection, mutation.spaceId)
             remembered(connection, session, mutation.mutationId)?.let { return@write it }
             val access = connection.queryOne(
                 "SELECT role FROM space_members WHERE space_id = ? AND account_id = ?",
@@ -232,6 +234,16 @@ public class SyncEngine(
             listeners.forEach { it.changed(committed.spaceId, session) }
         }
         return result
+    }
+
+    /**
+     * Makes the pushes to [spaceId] wait for each other until their transactions end, before
+     * they look at what is there. Otherwise two devices that change the same version of an
+     * entity at once would both find it unchanged, and the second would overwrite the first
+     * instead of getting a conflict. SQLite has one writer at a time anyway.
+     */
+    private fun lock(connection: Connection, spaceId: String) {
+        if (db.dialect == Dialect.POSTGRESQL) connection.queryOne("SELECT id FROM spaces WHERE id = ? FOR UPDATE", spaceId) { }
     }
 
     /** Applies a mutation that passed every check but the revision; returns the result and the new seq. */

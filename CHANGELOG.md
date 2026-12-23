@@ -5,6 +5,17 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B13, the server's side: contacts over CardDAV, for DAVx⁵, iPhones, Thunderbird and every other
+  client, from the same entities that kpui's apps sync. Two new collections, `address_books` and
+  `contacts` (a contact is its vCard 3.0, kept as it was written); below `/dav/`, found from the
+  server's name through `/.well-known/carddav`: finding, making, renaming and deleting address
+  books, ETags with `If-Match`, sync tokens (RFC 6578), multiget and search. Address books of
+  shared spaces are there with the member's role; end-to-end encrypted spaces have none. Clients
+  sign in with the username and an API token with the new scopes `contacts:read` and
+  `contacts:write`, which open nothing else; the account's password is refused. The export lists
+  the addresses of deleted contacts (`contacts-removed.json`). New module `pim`, migration
+  `V15__dav`, no new dependency. Contract 0.15.0: the two scopes, `AddressBookPayload`,
+  `ContactPayload`, `ResourceName`.
 - Fixed, on PostgreSQL: two devices that changed the same version of an item at the same moment
   could both be told `applied`, and the first change was lost; or one got a 500 when both made
   the item. The second now gets the `conflict` it should. SQLite was not affected.

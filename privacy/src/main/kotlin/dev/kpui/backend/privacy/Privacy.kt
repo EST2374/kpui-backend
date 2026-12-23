@@ -132,8 +132,9 @@ public class Privacy(
             spaces.json            the spaces you belong to, with your role in each
             space-invitations.json the open invitations to shared spaces you made (without their
                                    secret tokens), if there are any
-            entities/<space>.json  every item in each space as the apps sync it: notes, tasks and
-                                   more, with deleted items as tombstones ("deleted": true)
+            entities/<space>.json  every item in each space as the apps sync it: notes, tasks,
+                                   contacts (each as a vCard) and more, with deleted items as
+                                   tombstones ("deleted": true)
             mutation-results.json  the answers the server remembers to your devices' recent changes,
                                    so that a change sent twice is applied once
             blobs/<space>.json     the files and photos stored in each space, by SHA-256 and size
@@ -142,6 +143,8 @@ public class Privacy(
             push-subscriptions.json where the server sends push messages for your devices, if any
                                    registered an endpoint (without the encryption keys, which
                                    only that device can use)
+            contacts-removed.json  the addresses that contacts you deleted had for CardDAV apps, while
+                                   the server still tells those apps that they are gone
             chat.json              your Matrix id, if you ever opened the chat. Your messages are
                                    not here: the homeserver has them encrypted, and only your
                                    devices can read them

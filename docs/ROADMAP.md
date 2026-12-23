@@ -49,15 +49,15 @@ sign in to.
   other servers (Matrix's MSC4025). kpui-backend becomes the homeserver's OpenID Connect
   provider, so one account signs in to both. Turning federation on later is a configuration
   change plus a new privacy notice, and a decision of its own.
+- **D3 · CardDAV and CalDAV are our own**, in Kotlin on the sync store (the maintainer,
+  2026-12-22), not a DAV server beside this one: contacts then share the account, the backup,
+  the export and the erasure with everything else, and the apps may use either protocol.
 
 ## Open decisions
 
 - **D2 · Search.** Server-side full-text search (SQLite FTS5, PostgreSQL `tsvector`) works only
   on plaintext; with E2EE, search moves to the device. Decide with B12 whether the server
   keeps an index at all.
-- **D3 · CardDAV and CalDAV: our own or beside us.** Implement DAV in Kotlin on the sync store
-  (one account, one backup, the apps may use either protocol), or run an existing DAV server
-  (Radicale) beside the backend with shared sign-in. Decide when B13 starts.
 - **D4 · Federation for the chat.** Off since D1. Turning it on lets users reach anyone on
   Matrix, but copies of rooms then live on other servers, beyond erasure. Decide only when
   someone needs it, with a privacy notice that says so.
@@ -187,8 +187,15 @@ verification. The privacy page lists what the server still sees.
 
 ### B13 · Contacts over CardDAV
 
-CardDAV for address books (D3 decides how), so that kpui's Contacts (T7) and DAVx⁵ sync with it
-and kpui's apps also work with other CardDAV servers.
+CardDAV for address books on the sync store (D3), so that kpui's Contacts (T7) and DAVx⁵ sync
+with it and kpui's apps also work with other CardDAV servers.
+
+Status: the server's side is done (the collections `address_books` and `contacts`, CardDAV
+below `/dav/`, tokens for contacts only). Open is kpui's Contacts app: syncing these
+collections, and CardDAV against other servers.
+
+- Check: a contact made in kpui's Contacts is on another phone through DAVx⁵ and in
+  Thunderbird, a change made there comes back, and one made offline on both sides loses nothing.
 
 ### B14 · Calendar over CalDAV
 

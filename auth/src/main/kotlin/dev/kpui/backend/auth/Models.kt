@@ -34,8 +34,14 @@ public object Scopes {
     /** Change entities and upload blobs (but not manage spaces). */
     public const val SYNC_WRITE: String = "sync:write"
 
-    /** Both. */
-    public val ALL: Set<String> = setOf(SYNC_READ, SYNC_WRITE)
+    /** Read contacts over CardDAV, and nothing else. */
+    public const val CONTACTS_READ: String = "contacts:read"
+
+    /** Change contacts and address books over CardDAV. */
+    public const val CONTACTS_WRITE: String = "contacts:write"
+
+    /** Every scope. */
+    public val ALL: Set<String> = setOf(SYNC_READ, SYNC_WRITE, CONTACTS_READ, CONTACTS_WRITE)
 }
 
 /** `DeviceInfo`: how a device names itself when it signs in. */

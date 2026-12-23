@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.14.0
+  version: 0.15.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -19,7 +19,13 @@ info:
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
     QR code (B11). 0.6.x: TOTP as a second factor (B11). 0.7.x: passkeys (B11). 0.8.x: the
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
-    a picture (B9). 0.10.x: keys of end-to-end encryption (B12).
+    a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
+    `address_books` and `contacts` (B13).
+
+    Contacts are also served over CardDAV (RFC 6352) for every other app, from the same
+    entities: `/.well-known/carddav` leads there, and a client signs in with the username and an
+    API token (`contacts:read`, `contacts:write`) as the password. Those routes, below `/dav/`,
+    are the standards' and not described here.
     `api/not-implemented.txt` lists the operations the server does not serve yet.
   license:
     name: Apache-2.0
@@ -92,7 +98,8 @@ tags:
       and an expiry of at most a year. A token is sent like an access token
       (`Authorization: Bearer kpui_pat_...`). It may read and change data as its scopes allow
       (`sync:read`: changes, the events stream, spaces, blobs; `sync:write`: pushing changes and
-      uploading blobs) and read the account, but nothing else: the account, its devices, its
+      uploading blobs; `contacts:read` and `contacts:write`: contacts over CardDAV, where the
+      token is the password beside the username) and read the account, but nothing else: the account, its devices, its
       tokens, push, export and erasure, and managing spaces need a device. Anything else is a
       403 with `auth.scope_missing`.
   - name: keys
@@ -3131,8 +3138,10 @@ components:
       description: |
         What an API token may do. Extensible: clients must tolerate unknown values.
         `sync:read`: changes, the events stream, spaces, blobs. `sync:write`: pushing changes
-        and uploading blobs.
-      enum: ["sync:read", "sync:write"]
+        and uploading blobs. `contacts:read`: address books and contacts over CardDAV, and
+        nothing else. `contacts:write`: changing them there; a client that syncs both ways
+        needs both.
+      enum: ["sync:read", "sync:write", "contacts:read", "contacts:write"]
     ApiTokenCreate:
       type: object
       required: [name, scopes, expires_in_days, password]
@@ -3245,10 +3254,10 @@ components:
       pattern: "^[a-z][a-z0-9_]{0,47}$"
       description: |
         A collection of the sync engine. Known: `notes`, `note_folders`, `tasks`,
-        `task_lists`, `files`, `folders`, `photos`, `albums`, `album_photos`. The payload
-        schema of each is `NotePayload`, `NoteFolderPayload`, `TaskPayload`,
-        `TaskListPayload`, `FilePayload`, `FolderPayload`, `PhotoPayload`, `AlbumPayload` and
-        `AlbumPhotoPayload`. More come with later roadmap items; clients skip entities of
+        `task_lists`, `files`, `folders`, `photos`, `albums`, `album_photos`, `address_books`,
+        `contacts`. The payload schema of each is `NotePayload`, `NoteFolderPayload`,
+        `TaskPayload`, `TaskListPayload`, `FilePayload`, `FolderPayload`, `PhotoPayload`,
+        `AlbumPayload`, `AlbumPhotoPayload`, `AddressBookPayload` and `ContactPayload`. More come with later roadmap items; clients skip entities of
         collections they do not know.
     PayloadFormat:
       type: string
@@ -3672,6 +3681,72 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+
+    ResourceName:
+      type: string
+      minLength: 1
+      maxLength: 255
+      pattern: "^(?!\\.{1,2}$)[^/\\u0000-\\u001f\\u007f]+$"
+      description: |
+        The last part of the item's address for CardDAV clients. The server sets it when such a
+        client makes the item; without it the address ends with the item's id (and `.vcf` for a
+        contact). Clients of this API keep it as it is and do not set it on new items.
+    AddressBookPayload:
+      type: object
+      description: |
+        Collection `address_books` (B13), at most 16 KiB. Merge rule: every field by
+        `field_clock`; a deletion wins over an edit.
+
+        The first address book of an account is in its personal space and has a fixed id, the
+        UUIDv5 (RFC 9562) of the name `address_books` in the namespace of the space's id: an
+        app that makes it offline and the server that makes it for a CardDAV client make the
+        same one. Whoever comes second gets a `conflict` with the book that is there and takes
+        that. Deleting an address book is the client's walk over what it holds: its contacts
+        are deleted one by one, then the book.
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$"
+        description:
+          type: string
+          maxLength: 1000
+          pattern: "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]*$"
+        resource_name:
+          $ref: "#/components/schemas/ResourceName"
+        field_clock:
+          $ref: "#/components/schemas/FieldClock"
+    ContactPayload:
+      type: object
+      description: |
+        Collection `contacts` (B13), at most 2 MiB as UTF-8 JSON, the picture in the vCard
+        included. A contact whose address book is gone is shown by no CardDAV client; kpui's
+        apps show it in the first one.
+
+        Merge rule: a client that still has the version it started from merges the vCard
+        property by property, so that a new number from one device and a new address from
+        another both stay; where both changed the same property, and without that version, the
+        whole vCard goes by `field_clock`, as every other field does. A deletion wins over an
+        edit made without knowing of it.
+      required: [address_book_id, vcard]
+      properties:
+        address_book_id:
+          $ref: "#/components/schemas/Id"
+        vcard:
+          type: string
+          maxLength: 2000000
+          pattern: "^[Bb][Ee][Gg][Ii][Nn]:"
+          description: |
+            One vCard of version 3.0 (RFC 2426) with a `UID` of at most 255 characters, as the
+            app that saved it wrote it. Clients keep the properties they do not know. The
+            server refuses anything else (`sync.payload_invalid`), as well as characters that
+            XML cannot carry, since a CardDAV client could never read such a contact. The
+            `UID` should be unique in an address book; over CardDAV it has to be.
+        resource_name:
+          $ref: "#/components/schemas/ResourceName"
         field_clock:
           $ref: "#/components/schemas/FieldClock"
 

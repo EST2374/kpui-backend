@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.AccountView
 import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.DevicePage
 import dev.kpui.backend.auth.DeviceView
+import dev.kpui.backend.auth.InviteView
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.core.Problem
@@ -44,8 +45,8 @@ class AuthTest {
     private suspend fun ServerTest.login(username: String, password: String, device: String = "Laptop"): HttpResponse =
         post("/api/v1/auth/login", """{"username":"$username","password":"$password","device":{"name":"$device","platform":"linux"}}""")
 
-    private suspend fun ServerTest.signIn(username: String = "alice", device: String = "Laptop"): SessionView {
-        if (services.auth.findAccount(username) == null) services.auth.createAccount(username, username.replaceFirstChar { it.uppercase() }, "$username-password", Roles.MEMBER)
+    private suspend fun ServerTest.signIn(username: String = "alice", device: String = "Laptop", role: String = Roles.MEMBER): SessionView {
+        if (services.auth.findAccount(username) == null) services.auth.createAccount(username, username.replaceFirstChar { it.uppercase() }, "$username-password", role)
         val response = login(username, "$username-password", device)
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         return response.body()
@@ -85,6 +86,31 @@ class AuthTest {
         val taken = post("/api/v1/auth/register", body.replace(invite, second))
         assertEquals(HttpStatusCode.Conflict, taken.status)
         assertEquals(AuthCodes.USERNAME_TAKEN, taken.problem().code)
+    }
+
+    @Test
+    fun anAdminInvitesFromAnApp() = serverTest {
+        suspend fun ask(token: String?) = client.post("/api/v1/invites") { token?.let { bearerAuth(it) } }
+        val admin = signIn("alice", role = Roles.ADMIN)
+        val answer = ask(admin.accessToken)
+        assertEquals(HttpStatusCode.Created, answer.status, answer.bodyAsText())
+        val invite = answer.body<InviteView>()
+        assertEquals((clock.instant() + Duration.ofDays(7)).toString(), invite.expiresAt)
+        assertFalse(invite.token in invite.toString())
+
+        fun body(token: String, name: String) =
+            """{"invite_token":"$token","username":"$name","display_name":"Bob","password":"long-enough-password","device":{"name":"Phone","platform":"android"}}"""
+        val bob = post("/api/v1/auth/register", body(invite.token, "bob")).body<SessionView>()
+        assertEquals(Roles.MEMBER, bob.account.role, "an invited account does not manage the server")
+
+        val member = ask(bob.accessToken)
+        assertEquals(HttpStatusCode.Forbidden, member.status)
+        assertEquals(AuthCodes.ADMIN_REQUIRED, member.problem().code)
+        assertEquals(HttpStatusCode.Unauthorized, ask(null).status)
+
+        val late = ask(admin.accessToken).body<InviteView>()
+        clock.advance(Duration.ofDays(7))
+        assertEquals(AuthCodes.INVITE_INVALID, post("/api/v1/auth/register", body(late.token, "carol")).problem().code)
     }
 
     @Test

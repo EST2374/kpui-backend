@@ -557,6 +557,15 @@ public class Auth(
         return token
     }
 
+    /** An invite for one member's account, made by [principal], who must be an admin. */
+    public suspend fun invite(principal: Principal): InviteView {
+        if (account(principal).role != Roles.ADMIN) {
+            throw ProblemException(Problem(title = "Forbidden", status = 403, code = AuthCodes.ADMIN_REQUIRED, detail = "Only an admin of this server may invite."))
+        }
+        val expires = clock.instant() + config.inviteTtl
+        return InviteView(createInvite(Roles.MEMBER, principal.accountId), expires.toString())
+    }
+
     /**
      * While no account exists, replaces any earlier setup token with a new one and returns it;
      * registering with it makes the first account, an admin. Null once an account exists.

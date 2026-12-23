@@ -89,6 +89,18 @@
           </details>
         </section>
 
+        <section class="card people" aria-labelledby="people-title">
+          <h2 id="people-title">Other people</h2>
+          <p id="people" class="dim"></p>
+          <button id="invite">Invite someone</button>
+          <div id="invited" hidden>
+            <p>Send this to one person. It makes one account and is not shown again:</p>
+            <p id="invite-token" class="copy"></p>
+            <p>They choose Sync in the app, then "I have an invite", and paste it. What they store stays apart from yours, and this page does not show it. But it lies on this computer, so they need to trust you.</p>
+          </div>
+          <p id="invite-error" class="error" role="alert" hidden></p>
+        </section>
+
         <section class="card" aria-labelledby="requests-title">
           <div class="title-row">
             <h2 id="requests-title">Requests</h2>

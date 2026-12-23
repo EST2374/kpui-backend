@@ -98,7 +98,8 @@ thumbnail from the server.
 4. Check from another machine: `curl https://kpui.example.org/readyz` answers
    `{"status":"ok"}`, and `curl -I http://kpui.example.org/` redirects to HTTPS.
 
-Further accounts come from invites: an admin makes one in the app, or on the server with
+Further accounts come from invites: an admin makes one in the app (Sync, "Invite someone") or in the
+live view, or on the server with
 `docker compose ... exec server /opt/kpui-backend/bin/kpui-backend admin invite`.
 
 ### Another reverse proxy

@@ -90,6 +90,9 @@ details p { margin-top: 8px; color: var(--dim); }
 details h3 { margin: 14px 0 0; font-size: 14px; }
 details .copy { color: var(--text); font: 600 15px ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
 details .code { font-size: 18px; }
+.people button { margin-top: 12px; }
+.people div p { margin-top: 12px; color: var(--dim); }
+.people .copy { padding: 10px 12px; border-radius: 9px; background: var(--page); color: var(--text); font: 600 14px ui-monospace, monospace; white-space: pre-line; overflow-wrap: anywhere; user-select: all; }
 summary { color: var(--accent); cursor: pointer; }
 
 .title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

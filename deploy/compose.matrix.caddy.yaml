@@ -1,0 +1,28 @@
+# The homeserver of compose.matrix.yaml under its own domain, with TLS from Caddy. After
+# compose.caddy.yaml and compose.matrix.yaml. Set KPUI_MATRIX_DOMAIN (for example
+# matrix.example.org, with DNS records like the server's) in deploy/.env.
+services:
+  matrix:
+    environment:
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: https://${KPUI_DOMAIN}
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: https://${KPUI_MATRIX_DOMAIN:?set KPUI_MATRIX_DOMAIN in deploy/.env}/_tuwunel/sso/callback/matrix
+      # Limits apply per client: Caddy adds the client's address at the end of this header.
+      TUWUNEL_HTTP__IP_SOURCE: rightmost_x_forwarded_for
+
+  caddy:
+    environment:
+      KPUI_MATRIX_DOMAIN: ${KPUI_MATRIX_DOMAIN}
+    volumes:
+      - ./matrix/matrix.caddy:/etc/caddy/sites/matrix.caddy:ro
+    networks:
+      default:
+        aliases:
+          # The homeserver reaches kpui-backend by its public address without leaving the host,
+          # also at home, where the router may not let a connection out and back in.
+          - ${KPUI_DOMAIN}
+
+  server:
+    environment:
+      KPUI_OIDC_ISSUER: https://${KPUI_DOMAIN}
+      KPUI_OIDC_REDIRECT_URIS: https://${KPUI_MATRIX_DOMAIN}/_tuwunel/sso/callback/matrix
+      KPUI_CHAT_URL: https://${KPUI_MATRIX_DOMAIN}

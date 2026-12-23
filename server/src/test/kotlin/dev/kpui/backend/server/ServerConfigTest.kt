@@ -1,6 +1,7 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.db.Dialect
+import dev.kpui.backend.chat.ChatConfig
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -121,6 +122,28 @@ class ServerConfigTest {
         assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_CLIENT_ID") }
         assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_CLIENT_SECRET_FILE") }
         assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = environment - "KPUI_OIDC_REDIRECT_URIS") }
+    }
+
+    @Test
+    fun theHomeserverNeedsTheOidcProvider() {
+        assertEquals(null, ServerConfig.load(CommandLine(), environment = emptyMap()).chat)
+        val token = file("as-token-as-token-as-token-as-token\n")
+        val environment = mapOf(
+            "KPUI_OIDC_ISSUER" to "https://kpui.example.org",
+            "KPUI_OIDC_CLIENT_ID" to "matrix",
+            "KPUI_OIDC_CLIENT_SECRET" to "a-secret-of-the-homeserver-0123456789",
+            "KPUI_OIDC_REDIRECT_URIS" to "https://matrix.example.org/_tuwunel/sso/callback/matrix",
+            "KPUI_CHAT_URL" to "https://matrix.example.org",
+            "KPUI_CHAT_HOMESERVER" to "http://matrix:8008",
+            "KPUI_CHAT_SERVER_NAME" to "example.org",
+            "KPUI_CHAT_TOKEN_FILE" to token.path,
+        )
+        val chat = ServerConfig.load(CommandLine(), environment = environment).chat
+        assertEquals(ChatConfig("https://matrix.example.org", "http://matrix:8008", "example.org", "as-token-as-token-as-token-as-token", "matrix"), chat)
+        assertEquals("https://matrix.example.org", ServerConfig.load(CommandLine(), environment = environment - "KPUI_CHAT_HOMESERVER").chat!!.homeserver)
+        for (missing in listOf("KPUI_OIDC_ISSUER", "KPUI_CHAT_SERVER_NAME", "KPUI_CHAT_TOKEN_FILE")) {
+            assertFailsWith<IllegalArgumentException>(missing) { ServerConfig.load(CommandLine(), environment = environment - missing) }
+        }
     }
 
     @Test

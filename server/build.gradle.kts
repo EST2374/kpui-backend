@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":privacy"))
     implementation(project(":push"))
     implementation(project(":oidc"))
+    implementation(project(":chat"))
     implementation(project(":feedback"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
@@ -43,6 +44,27 @@ dependencies {
 
 tasks.test {
     systemProperty("java.awt.headless", "true")
+}
+
+// The real Matrix homeserver with the configuration of deploy/ (B15), in Docker. Not part of
+// `check`: CI runs it as a job of its own, and nobody else has to pull its image.
+val matrixTest = sourceSets.create("matrixTest") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[matrixTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+configurations[matrixTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
+dependencies {
+    "matrixTestImplementation"(libs.testcontainers.core)
+}
+tasks.register<Test>("matrixTest") {
+    group = "verification"
+    description = "Signs people in at a real Matrix homeserver and erases them there (needs Docker)."
+    testClassesDirs = matrixTest.output.classesDirs
+    classpath = matrixTest.runtimeClasspath
+    val deploy = rootProject.layout.projectDirectory.dir("deploy")
+    inputs.files(deploy.file("matrix/tuwunel.toml"), deploy.file("compose.matrix.yaml"))
+    systemProperty("kpui.deploy", deploy.asFile.absolutePath)
 }
 
 // `./gradlew :server:run --args="--dev"` keeps its data in ./data at the repository's root.

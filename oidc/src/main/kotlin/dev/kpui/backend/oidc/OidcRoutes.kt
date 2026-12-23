@@ -69,6 +69,20 @@ public fun Oidc.install(routing: Route, auth: Auth) {
             call.respond(response)
         }
     }
+    routing.post(Oidc.REVOKE_PATH) {
+        oauth {
+            val form = call.receiveParameters()
+            val basic = call.basicCredentials()
+            oidc.revoke(
+                clientId = basic?.first ?: form["client_id"],
+                clientSecret = basic?.second ?: form["client_secret"],
+                // Tuwunel sends the token itself as the bearer token instead of in the form.
+                accessToken = form["token"] ?: call.bearer(),
+            )
+            // RFC 7009 leaves the body open; Tuwunel wants to read JSON.
+            call.respond(buildJsonObject { })
+        }
+    }
     // OpenID Connect asks for both methods (Core, 5.3.1).
     routing.get(Oidc.USERINFO_PATH) { oauth { call.respond(oidc.userinfo(call.bearer())) } }
     routing.post(Oidc.USERINFO_PATH) { oauth { call.respond(oidc.userinfo(call.bearer())) } }

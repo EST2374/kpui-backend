@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Starts the image with Compose on SQLite, on PostgreSQL and with blobs in S3 (SeaweedFS), and
+# Starts the image with Compose on SQLite, on PostgreSQL, with blobs in S3 (SeaweedFS) and with the
+# Matrix homeserver (signing in there, its backup, erasing an account there), and
 # checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of
 # a picture, checks a signature over a device's keys, backs up and restores, and goes unready
 # (503) while PostgreSQL or S3 is down. CI runs it after building the image; it catches what the
 # tests cannot, such as a JDK module missing from the jlink runtime or a container setting that
 # breaks the SQLite driver.
 #
-#   deploy/smoke-test.sh          (uses port 8080 on localhost; removes its volumes afterwards)
+#   deploy/smoke-test.sh          (uses ports 8080 and 8008 on localhost; removes its volumes afterwards)
 #
 # KPUI_SMOKE_BUILD=0 starts an image built before (kpui-backend:dev) instead of building it.
 set -euo pipefail
@@ -123,6 +124,52 @@ vapid_key() {
   curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/push/config | sed -E 's/.*"vapid_public_key":"([^"]+)".*/\1/'
 }
 
+# Signs first_account in at the homeserver the way the chat app does (the contract's tag `oidc`)
+# and opens a room: $matrix is the Matrix access token, $room the room's id.
+matrix_login() {
+  local headers cookie location answer
+  for _ in $(seq 1 120); do curl -sf -o /dev/null localhost:8008/_matrix/client/versions && break; sleep 0.5; done
+  headers="$(curl -s -D - -o /dev/null 'localhost:8008/_matrix/client/v3/login/sso/redirect/matrix?redirectUrl=dev.kpui.chat:/signed-in' | tr -d '\r')"
+  cookie="$(sed -nE 's/^set-cookie: ([^;]+).*/\1/Ip' <<<"$headers" | head -1)"
+  # The issuer's name, `server`, is one of the Compose network: this machine says localhost.
+  location="$(sed -nE 's/^location: (.*)/\1/Ip' <<<"$headers" | sed 's#^http://server:#http://localhost:#')"
+  location="$(curl -sf -H "Authorization: Bearer $access" "$location" | sed -E 's/.*"redirect_to":"([^"]+)".*/\1/')"
+  location="$(curl -s -D - -o /dev/null -H "Cookie: $cookie" "$location" | tr -d '\r' | sed -nE 's/^location: (.*)/\1/Ip')"
+  answer="$(curl -sf -H 'Content-Type: application/json' localhost:8008/_matrix/client/v3/login \
+    -d '{"type":"m.login.token","token":"'"$(sed -E 's/.*loginToken=([^&]+).*/\1/' <<<"$location")"'"}')" \
+    || { echo "signing in at the homeserver failed: '$location'" >&2; return 1; }
+  grep -q '"user_id":"@admin:smoke.test"' <<<"$answer" || { echo "not the account's Matrix name: $answer" >&2; return 1; }
+  matrix="$(sed -E 's/.*"access_token":"([^"]+)".*/\1/' <<<"$answer")"
+  room="$(curl -sf -H "Authorization: Bearer $matrix" -H 'Content-Type: application/json' localhost:8008/_matrix/client/v3/createRoom -d '{}' \
+    | sed -E 's/.*"room_id":"([^"]+)".*/\1/')"
+}
+
+# Says $1 in the room, or prints what was said there.
+matrix_say() {
+  curl -sf -o /dev/null -X PUT -H "Authorization: Bearer $matrix" -H 'Content-Type: application/json' \
+    "localhost:8008/_matrix/client/v3/rooms/$room/send/m.room.message/$(uuid)" -d '{"msgtype":"m.text","body":"'"$1"'"}'
+}
+matrix_heard() {
+  curl -sf -H "Authorization: Bearer $matrix" "localhost:8008/_matrix/client/v3/rooms/$room/messages?dir=b&limit=50"
+}
+
+# The restored homeserver has the room as it was, and erasing the account erases the Matrix user.
+matrix_restored_and_erased() {
+  local heard
+  for _ in $(seq 1 120); do curl -sf -o /dev/null localhost:8008/_matrix/client/versions && break; sleep 0.5; done
+  heard="$(matrix_heard)" || { echo "the restore lost the Matrix device or its room" >&2; return 1; }
+  grep -q 'said before the backup' <<<"$heard" || { echo "the restore lost a message" >&2; return 1; }
+  if grep -q 'said after the backup' <<<"$heard"; then echo "the restore kept a later message" >&2; return 1; fi
+  curl -sf -X DELETE -H "Authorization: Bearer $access" -H 'Content-Type: application/json' localhost:8080/api/v1/account \
+    -d '{"password":"smoke-test-password"}' || { echo "erasing the account failed" >&2; return 1; }
+  for _ in $(seq 1 60); do
+    if [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $matrix" localhost:8008/_matrix/client/v3/account/whoami)" == 401 ]]; then return 0; fi
+    sleep 0.5
+  done
+  echo "the erased account's Matrix user is still there" >&2
+  return 1
+}
+
 # Backs up, changes something, restores: the change is gone, a device's old sync token gets a
 # full resync because the restore renewed the epoch, and the push key is the one backed up.
 backup_and_restore() {
@@ -134,7 +181,9 @@ backup_and_restore() {
   token="$(curl -sf -H "Authorization: Bearer $access" localhost:8080/api/v1/sync/changes | sed -E 's/.*"token":"([^"]+)".*/\1/')"
   key="$(vapid_key)"
   [[ "${#key}" == 87 ]] || { echo "no VAPID key: '$key'" >&2; return 1; }
+  if [[ -n "${matrix:-}" ]]; then matrix_say "said before the backup"; fi
   ./backup.sh "$dir/backup" "${files[@]}"
+  if [[ -n "${matrix:-}" ]]; then matrix_say "said after the backup"; fi
   note "after the backup"
   blob "a photo after the backup"
   ./restore.sh "$dir/backup" "${files[@]}"
@@ -166,7 +215,10 @@ run() {
   first_account "$@"
   photo
   verify_device
+  matrix=""
+  if docker compose "$@" config --services | grep -qx matrix; then matrix_login; fi
   backup_and_restore
+  if [[ -n "$matrix" ]]; then matrix_restored_and_erased; fi
   if docker compose "$@" config --services | grep -qx postgres; then
     docker compose "$@" stop postgres
     ready 503
@@ -188,6 +240,17 @@ run() {
   echo "ok"
 }
 
-run sqlite -f compose.yaml
-run postgresql -f compose.yaml -f compose.postgres.yaml
-run s3 -f compose.yaml -f compose.s3.yaml
+export KPUI_MATRIX_SERVER_NAME=smoke.test KPUI_MATRIX_SECRET=smoke-test-secret-0123456789abcdef KPUI_MATRIX_TOKEN=smoke-test-token-0123456789abcdef
+
+# Each of them by its name, or all of them.
+for name in "${@:-sqlite postgresql s3 matrix}"; do
+  for one in $name; do
+    case "$one" in
+      sqlite) run sqlite -f compose.yaml ;;
+      postgresql) run postgresql -f compose.yaml -f compose.postgres.yaml ;;
+      s3) run s3 -f compose.yaml -f compose.s3.yaml ;;
+      matrix) run matrix -f compose.yaml -f compose.matrix.yaml ;;
+      *) echo "no such run: $one" >&2; exit 2 ;;
+    esac
+  done
+done

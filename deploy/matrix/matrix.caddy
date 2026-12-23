@@ -1,0 +1,9 @@
+# The homeserver of deploy/compose.matrix.yaml, under its own domain, with TLS like the main site.
+# Its log stays off for the same reason (docs/PRIVACY.md, rule 4).
+{$KPUI_MATRIX_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# The administration is for kpui-backend, which reaches it on the Compose network.
+	respond /_synapse/* 404
+	# The apps wait up to half a minute for news (`/sync`); Caddy passes that through.
+	reverse_proxy matrix:8008
+}

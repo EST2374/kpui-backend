@@ -5,6 +5,19 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- B15, second part: the Matrix homeserver for chat. `deploy/compose.matrix.yaml` runs Tuwunel
+  2.1.1 beside the server, `deploy/compose.matrix.caddy.yaml` serves it under its own domain:
+  sign-in only with the accounts here, no federation, no registration, rooms encrypted by
+  default. Every account gets a Matrix name at its first sign-in there, which never passes to
+  another person (`anna-2` for the next `anna`); `preferred_username` is that name. Erasing an
+  account erases its Matrix user, its files and the rooms it was alone in, also when the
+  homeserver is down at that moment. The export names the Matrix id (`chat.json`).
+  `deploy/backup.sh` and `restore.sh` cover the homeserver. New settings `kpui.chat.*`
+  (`KPUI_CHAT_URL`, `KPUI_CHAT_HOMESERVER`, `KPUI_CHAT_SERVER_NAME`, `KPUI_CHAT_TOKEN` or
+  `..._FILE`); off by default. New module `chat`, migration `V14__chat_names`, a test against the
+  real homeserver (`./gradlew :server:matrixTest`, a CI job of its own), no new dependency.
+  Contract 0.14.0: `getChatConfig`, `ChatConfig`, `revokeOidcToken`, `OidcRevoked`,
+  `revocation_endpoint` in `OidcDiscovery`, problem code `chat.unavailable`.
 - Feedback from the apps for people without a GitHub account (kpui's `docs/USER-FEEDBACK.md`):
   `POST /api/v1/feedback` takes a report without sign-in and makes it an issue in the
   project's repository, with a token only the server has (`kpui.feedback.github-repository`,

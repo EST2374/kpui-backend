@@ -5,6 +5,8 @@ import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.blobs.BlobStore
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.FileBlobStore
+import dev.kpui.backend.chat.ChatConfig
+import dev.kpui.backend.chat.Homeserver
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.feedback.FeedbackConfig
 import dev.kpui.backend.feedback.IssueTracker
@@ -56,6 +58,8 @@ fun serverTest(
     oidcConfig: OidcConfig? = null,
     feedbackConfig: FeedbackConfig? = null,
     issueTracker: IssueTracker? = null,
+    chatConfig: ChatConfig? = null,
+    homeserver: Homeserver? = null,
     /** Where blobs are kept; null: files in a temporary directory. */
     blobStore: BlobStore? = null,
     /** Where uploads in progress are written; null: a temporary directory. */
@@ -69,7 +73,7 @@ fun serverTest(
             blobStore = blobStore ?: FileBlobStore(Files.createTempDirectory("kpui-blobs")),
             uploadsDir = uploadsDir ?: Files.createTempDirectory("kpui-uploads"),
             blobsConfig = blobsConfig, pushConfig = pushConfig, passkeys = passkeys, photosConfig = photosConfig, oidcConfig = oidcConfig,
-            feedbackConfig = feedbackConfig, issueTracker = issueTracker,
+            feedbackConfig = feedbackConfig, issueTracker = issueTracker, chatConfig = chatConfig, homeserver = homeserver,
         )
         testApplication {
             application { kpuiModule(services) }

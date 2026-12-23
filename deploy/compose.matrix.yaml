@@ -1,0 +1,73 @@
+# A Matrix homeserver for the chat app (roadmap B15): Tuwunel, on top of compose.yaml (and the
+# other files in use). People sign in there with their accounts here, and an account that is
+# erased here is erased there. This file alone is for development on one machine; an installation
+# that is reachable from the internet adds compose.matrix.caddy.yaml after compose.caddy.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml \
+#     -f deploy/compose.matrix.yaml -f deploy/compose.matrix.caddy.yaml up -d --build
+# Set in deploy/.env (never committed):
+#   KPUI_MATRIX_SERVER_NAME  the end of everybody's Matrix id (@anna:example.org). It can never
+#                            be changed, so take the domain and not a machine's name.
+#   KPUI_MATRIX_SECRET       what the homeserver proves itself to kpui-backend with, and
+#   KPUI_MATRIX_TOKEN        what kpui-backend administers the homeserver with: two different
+#                            random values, for example from `openssl rand -hex 32`.
+# docs/DEPLOYMENT.md, "The Matrix homeserver", has the rest.
+services:
+  matrix:
+    # A new version comes with its release notes read and `./gradlew :server:matrixTest` green.
+    image: jevolk/tuwunel:v2.1.1
+    ports:
+      - "127.0.0.1:8008:8008"
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel.toml
+      TUWUNEL_SERVER_NAME: ${KPUI_MATRIX_SERVER_NAME:?set KPUI_MATRIX_SERVER_NAME in deploy/.env}
+      # kpui-backend as the one way to sign in. "matrix" is the homeserver's name there, and the
+      # id of this way to sign in here.
+      TUWUNEL_IDENTITY_PROVIDER__0__BRAND: kpui
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: matrix
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: ${KPUI_MATRIX_SECRET:?set KPUI_MATRIX_SECRET in deploy/.env}
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: http://server:8080
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: http://localhost:8008/_tuwunel/sso/callback/matrix
+      # A name that is taken belongs to somebody else: refuse instead of handing it over
+      # (trusted) or making another one up (fallbacks). kpui-backend gives every account its own.
+      TUWUNEL_IDENTITY_PROVIDER__0__TRUSTED: "false"
+      TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false"
+      # kpui-backend as an application service without an address: the homeserver sends it
+      # nothing (so its own token is never used), and it may erase users.
+      TUWUNEL_APPSERVICE__KPUI__AS_TOKEN: ${KPUI_MATRIX_TOKEN:?set KPUI_MATRIX_TOKEN in deploy/.env}
+      TUWUNEL_APPSERVICE__KPUI__HS_TOKEN: unused-${KPUI_MATRIX_TOKEN}
+      TUWUNEL_APPSERVICE__KPUI__SENDER_LOCALPART: _kpui-backend
+    volumes:
+      - ./matrix/tuwunel.toml:/etc/tuwunel.toml:ro
+      - matrix:/var/lib/tuwunel
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  server:
+    environment:
+      KPUI_OIDC_ISSUER: http://server:8080
+      KPUI_OIDC_CLIENT_ID: matrix
+      KPUI_OIDC_CLIENT_SECRET: ${KPUI_MATRIX_SECRET}
+      KPUI_OIDC_REDIRECT_URIS: http://localhost:8008/_tuwunel/sso/callback/matrix
+      KPUI_CHAT_URL: http://localhost:8008
+      KPUI_CHAT_HOMESERVER: http://matrix:8008
+      KPUI_CHAT_SERVER_NAME: ${KPUI_MATRIX_SERVER_NAME}
+      KPUI_CHAT_TOKEN: ${KPUI_MATRIX_TOKEN}
+
+  # The homeserver's image has no shell; backup.sh and restore.sh reach its files with this one.
+  # Started only by them.
+  matrix-files:
+    image: kpui-backend:dev
+    profiles: [tools]
+    # The homeserver's files belong to root in its container.
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    network_mode: none
+    volumes:
+      - matrix:/var/lib/tuwunel
+
+volumes:
+  matrix: {}

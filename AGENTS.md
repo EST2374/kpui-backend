@@ -16,8 +16,8 @@ and invitations, files and folders over blobs, photos and albums with thumbnails
 and passkeys. B12 (end-to-end encryption) has its server part: device and
 recovery keys, space keys wrapped per recipient, encrypted-only spaces, rotation when a holder
 is gone, and device verification (signatures over keys); what is left of it is on the devices
-(kpui). B15 (chat on Matrix) has its first part, the OpenID Connect provider; the homeserver's
-Compose profile and its test are next. Next are B4 (the first slice, in
+(kpui). B15 (chat on Matrix) has its server part: the OpenID Connect provider, the homeserver's
+Compose files, Matrix names and their erasure; what is left is kpui's messenger. Next are B4 (the first slice, in
 kpui) and the rest of phase 2 (`docs/ROADMAP.md`). Every operation of the
 contract is served; `api/not-implemented.txt` lists those of later items as they are added.
 
@@ -33,7 +33,9 @@ contract is served; `api/not-implemented.txt` lists those of later items as they
 | Make an account or an invite on the configured database | `kpui-backend admin create-user <username> <display name> [--admin]` (password on stdin) / `kpui-backend admin invite [--admin]`; from the repository `./gradlew :server:run --args="--dev admin invite"` |
 | Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
 | The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
-| Build the image, start it on both databases and with S3, and check it (what CI's `image` job runs) | `deploy/smoke-test.sh` |
+| Build the image, start it on both databases, with S3 and with the Matrix homeserver, and check it (what CI's `image` job runs) | `deploy/smoke-test.sh`, or some of it: `deploy/smoke-test.sh sqlite matrix` |
+| The real Matrix homeserver with the deployed configuration: signing in, talking, erasing (Docker; not part of `verify`) | `./gradlew :server:matrixTest` |
+| Run the image with the Matrix homeserver (set the three `KPUI_MATRIX_*` values the file names) | `docker compose -f deploy/compose.yaml -f deploy/compose.matrix.yaml up --build` |
 | Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
 | Back up / restore an installation (compose files after the directory, relative to `deploy/`) | `deploy/backup.sh <dir> [files...]` / `deploy/restore.sh <dir> [files...]` |
 | Copy the SQLite database while the server runs / make every device resync after a restore | `kpui-backend admin backup <file>` / `kpui-backend admin renew-epoch` |
@@ -64,13 +66,14 @@ privacy/           export, erasure, retention jobs                              
 blobs/             BlobStore (file system, S3), uploads, downloads, quotas, unreferenced blobs (B6)
 push/              UnifiedPush endpoints and content-free Web Push messages                  (B10)
 oidc/              the OpenID Connect provider the Matrix homeserver signs people in through (B15)
+chat/              the Matrix homeserver beside the server: its address, names, erasure     (B15)
 feedback/          the apps' feedback form for people without a GitHub account: reports become issues
 files/             the files and folders collections: schemas, versions over blobs           (B8)
 photos/            photos, albums, EXIF and thumbnails of plaintext pictures (ImageIO)      (B9)
 pim/                                                                                        (phase 3)
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
-deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3), the smoke test, backup and restore
+deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3, ntfy, Matrix), the smoke test, backup and restore
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
 docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh

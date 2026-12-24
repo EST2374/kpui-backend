@@ -69,6 +69,18 @@ class TotpTest {
     }
 
     @Test
+    fun aLostAuthenticatorAppIsTurnedOffOnTheCommandLine() = serverTest {
+        enable()
+        services.auth.resetPassword("alice", "another-password", totpOff = false)
+        assertEquals(AuthCodes.TOTP_REQUIRED, login(password = "another-password").problem().code, "the code is still wanted")
+        services.auth.resetPassword("alice", "alice-password", totpOff = true)
+        val session = login().body<SessionView>()
+        val status = client.get("/api/v1/account/totp") { bearerAuth(session.accessToken) }.body<TotpStatus>()
+        assertFalse(status.enabled)
+        assertEquals(0, status.recoveryCodesLeft)
+    }
+
+    @Test
     fun settingUpTakesThePasswordAndTheFirstCode() = serverTest {
         val session = login().body<SessionView>()
         assertEquals(HttpStatusCode.Forbidden, withPassword("/api/v1/account/totp", session, "wrong").status)

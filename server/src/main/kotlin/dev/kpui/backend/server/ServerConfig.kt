@@ -41,6 +41,9 @@ Administration, on the configured database, instead of serving:
                    create an account; the password is read from standard input
   admin invite [--admin]
                    print an invite token for registering one account (valid 7 days)
+  admin reset-password <username> [--totp-off]
+                   give an account a new password, read from standard input, when the old one is
+                   forgotten; --totp-off also turns its authenticator app off
   admin backup <file>
                    copy the SQLite database to a new file while the server runs
   admin renew-epoch

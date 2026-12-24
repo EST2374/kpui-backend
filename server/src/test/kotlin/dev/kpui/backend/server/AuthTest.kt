@@ -113,6 +113,54 @@ class AuthTest {
         assertEquals(AuthCodes.INVITE_INVALID, post("/api/v1/auth/register", body(late.token, "carol")).problem().code)
     }
 
+    private suspend fun ServerTest.changePassword(session: SessionView, old: String, new: String, more: String = "") =
+        client.post("/api/v1/account/password") {
+            bearerAuth(session.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody("""{"password":"$old","new_password":"$new"$more}""")
+        }
+
+    private suspend fun ServerTest.stillIn(session: SessionView): Boolean =
+        client.get("/api/v1/account") { bearerAuth(session.accessToken) }.status == HttpStatusCode.OK
+
+    @Test
+    fun aChangedPasswordReplacesTheOldOne() = serverTest {
+        val laptop = signIn()
+        val phone = signIn(device = "Phone")
+        val wrong = changePassword(laptop, "not-the-password", "a-better-password")
+        assertEquals(HttpStatusCode.Forbidden, wrong.status)
+        assertEquals(AuthCodes.PASSWORD_MISMATCH, wrong.problem().code)
+        val short = changePassword(laptop, "alice-password", "short")
+        assertEquals(HttpStatusCode.BadRequest, short.status)
+        assertEquals(listOf("new_password"), short.problem().errors!!.map { it.field })
+
+        assertEquals(HttpStatusCode.NoContent, changePassword(laptop, "alice-password", "a-better-password").status)
+        assertEquals(HttpStatusCode.Unauthorized, login("alice", "alice-password").status)
+        assertEquals(HttpStatusCode.OK, login("alice", "a-better-password").status)
+        assertTrue(stillIn(laptop) && stillIn(phone), "devices stay signed in")
+    }
+
+    @Test
+    fun aChangedPasswordCanSignTheOtherDevicesOut() = serverTest {
+        val laptop = signIn()
+        val phone = signIn(device = "Phone")
+        val bob = signIn("bob")
+        assertEquals(HttpStatusCode.NoContent, changePassword(laptop, "alice-password", "a-better-password", ""","sign_out_others":true""").status)
+        assertTrue(stillIn(laptop))
+        assertFalse(stillIn(phone))
+        assertTrue(stillIn(bob), "nobody else's")
+        val renewed = post("/api/v1/auth/refresh", """{"refresh_token":"${phone.refreshToken}"}""")
+        assertEquals(AuthCodes.SESSION_REVOKED, renewed.problem().code)
+    }
+
+    @Test
+    fun guessingThePasswordByChangingItIsLimited() = serverTest {
+        val session = signIn()
+        val answers = List(12) { changePassword(session, "guess-number-$it", "a-better-password").status }
+        assertEquals(HttpStatusCode.Forbidden, answers.first())
+        assertEquals(HttpStatusCode.TooManyRequests, answers.last())
+    }
+
     @Test
     fun capitalLettersInAUsernameAreSmallOnes() = serverTest {
         suspend fun register(username: String) = post(

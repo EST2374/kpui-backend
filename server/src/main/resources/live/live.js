@@ -427,6 +427,7 @@ const MEANING = {
   "POST /api/v1/auth/refresh": "Renewed its sign-in",
   "POST /api/v1/auth/logout": "Signed out",
   "POST /api/v1/invites": "Made an invite",
+  "POST /api/v1/account/password": "Changed the password",
   "GET /api/v1/account": "Read the account",
   "GET /api/v1/account/storage": "Read the storage in use",
   "GET /api/v1/devices": "Listed the devices",

@@ -339,6 +339,14 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 }
                 call.respond(HttpStatusCode.Created, created)
             }
+            post("/account/password") {
+                val change = call.receive<PasswordChange>()
+                validate { length("new_password", change.newPassword, Auth.MIN_PASSWORD, 1024) }
+                auth.withPasswordLimit(call.principal, ConfirmPassword(change.password)) {
+                    auth.changePassword(call.principal, it, change.newPassword, change.signOutOthers)
+                }
+                call.respond(HttpStatusCode.NoContent)
+            }
             get("/account/totp") {
                 call.respond(auth.totpStatus(call.principal))
             }

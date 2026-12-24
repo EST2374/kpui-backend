@@ -284,6 +284,24 @@ public class Auth(
         return passwords.verify(password, hash)
     }
 
+    /**
+     * Gives [principal]'s account the password [new] in place of [password]. With [signOutOthers]
+     * every other device is signed out at once; API tokens stay, as they never knew the password.
+     */
+    public suspend fun changePassword(principal: Principal, password: String, new: String, signOutOthers: Boolean) {
+        if (!checkPassword(principal, password)) throw passwordMismatch()
+        val hash = passwords.hash(new)
+        db.write { connection ->
+            connection.update("UPDATE accounts SET password_hash = ? WHERE id = ?", hash, principal.accountId.toString())
+            if (signOutOthers) {
+                connection.update(
+                    "UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND kind = ? AND id <> ? AND revoked_at IS NULL",
+                    now(), principal.accountId.toString(), DEVICE, principal.sessionId.toString(),
+                )
+            }
+        }
+    }
+
     /** The username of [principal]'s account, for rate limits keyed by it. */
     public suspend fun username(principal: Principal): String? = db.read { accountById(it, principal.accountId)?.username }
 
@@ -543,6 +561,25 @@ public class Auth(
         return db.write { connection ->
             require(findAccount(connection, kept) == null) { "The username $kept is taken" }
             insertAccount(connection, kept, displayName, hash, role)
+        }
+    }
+
+    /**
+     * Gives the account named [username] a new password without the old one, for the command line:
+     * whoever can run that can read the database anyway. With [totpOff] it signs in without an
+     * authenticator app again. Its devices stay signed in. False when there is no such account.
+     */
+    public suspend fun resetPassword(username: String, password: String, totpOff: Boolean): Boolean {
+        require(password.length >= MIN_PASSWORD) { "A password has at least $MIN_PASSWORD characters" }
+        val hash = passwords.hash(password)
+        return db.write { connection ->
+            val account = findAccount(connection, usernameOf(username)) ?: return@write false
+            connection.update("UPDATE accounts SET password_hash = ? WHERE id = ?", hash, account.id.toString())
+            if (totpOff) {
+                connection.update("DELETE FROM totp WHERE account_id = ?", account.id.toString())
+                connection.update("DELETE FROM recovery_codes WHERE account_id = ?", account.id.toString())
+            }
+            true
         }
     }
 

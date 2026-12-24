@@ -7,6 +7,7 @@
 #   ... start [--open]            start it, let attached phones reach it; --open shows the live view
 #   ... phone                     let phones attached since then reach it
 #   ... wifi on|off               let phones in the same network reach it, encrypted, or no longer
+#   ... password <username>       give an account a new password when the old one is forgotten
 #   ... status | logs             how it is, and what it writes
 #   ... stop                      stop it; what is stored stays
 #   ... uninstall                 remove the program and the menu entry; what is stored stays
@@ -253,6 +254,11 @@ case "${1:-}" in
     leave_phones
     systemctl --user stop "$unit"
     say "Stopped."
+    ;;
+  password)
+    [[ -x "$home/app/bin/kpui-backend" ]] || fail "Not installed yet: scripts/laptop.sh install"
+    [[ $# -ge 2 ]] || fail "Whose? $home/laptop.sh password <username> [--totp-off]"
+    JAVA_HOME="$(java_home)" KPUI_DATA_DIR="$home/data" "$home/app/bin/kpui-backend" admin reset-password "${@:2}"
     ;;
   status) systemctl --user status --no-pager "$unit" ;;
   logs) journalctl --user --unit "$unit" --lines 100 --follow ;;

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.21.0
+  version: 0.22.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,7 +15,7 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
     - Every answer below `/api/` and that of `/healthz` name the version of this contract that
-      the server serves, in the header `Kpui-Contract: 0.21.0`. An app names the one it was built
+      the server serves, in the header `Kpui-Contract: 0.22.0`. An app names the one it was built
       against in the same header, so that both can say what is wrong when they are of different
       age. A server that is older than an app lacks what the app needs (`sync.unknown_collection`,
       a 404), and the header says so before anything fails; a server without the header is older
@@ -30,7 +30,7 @@ info:
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
     a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
     `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14). 0.17.x: the live view.
-    0.21.x: the header `Kpui-Contract`.
+    0.21.x: the header `Kpui-Contract`. 0.22.x: changing the password.
 
     Contacts are also served over CardDAV (RFC 6352) and calendars over CalDAV (RFC 4791) for
     every other app, from the same entities: `/.well-known/carddav` and `/.well-known/caldav`
@@ -706,6 +706,34 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/account/password:
+    post:
+      operationId: changePassword
+      tags: [account]
+      summary: Change the password, with the present one.
+      description: |
+        A wrong password is a 403 with `auth.password_mismatch` and counts as a failed sign-in
+        (429 after a few). Devices stay signed in, unless `sign_out_others` ends every session
+        but this one; API tokens stay either way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: Changed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/account/totp:
     get:
       operationId: getTotpStatus
@@ -3025,6 +3053,23 @@ components:
           type: string
           maxLength: 1024
           writeOnly: true
+    PasswordChange:
+      type: object
+      required: [password, new_password]
+      properties:
+        password:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+        new_password:
+          type: string
+          minLength: 10
+          maxLength: 1024
+          writeOnly: true
+        sign_out_others:
+          type: boolean
+          default: false
+          description: Sign every other device of the account out at once.
     Session:
       type: object
       required: [access_token, access_expires_at, refresh_token, refresh_expires_at, account, device]

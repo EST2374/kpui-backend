@@ -1,6 +1,8 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.DeviceInfo
 import dev.kpui.backend.auth.Roles
+import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.Dialect
 import dev.kpui.backend.db.ServerState
 import java.io.ByteArrayOutputStream
@@ -8,6 +10,7 @@ import java.io.PrintStream
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -27,6 +30,20 @@ class AdminTest {
         assertEquals(1, admin("create-user", "carol", "Carol", input = "carol-password\n").first, "the username is taken")
         assertEquals(1, admin("create-user", "Carol", "Carol", input = "carol-password\n").first, "taken in small letters too")
         assertEquals(1, admin("create-user", "dave", "Dave", input = "short\n").first, "the password is too short")
+    }
+
+    @Test
+    fun aForgottenPasswordIsReplaced() = serverTest {
+        admin("create-user", "carol", "Carol", input = "carol-password\n")
+        val (code, output) = admin("reset-password", "Carol", input = "another-password\n")
+        assertEquals(0, code, output)
+        val device = DeviceInfo("Laptop", "linux")
+        assertFailsWith<ProblemException> { services.auth.login("carol", "carol-password", device) }
+        services.auth.login("carol", "another-password", device)
+        assertEquals(1, admin("reset-password", "carol", input = "short\n").first)
+        assertEquals(1, admin("reset-password", "dave", input = "another-password\n").first, "no such account")
+        assertEquals(2, admin("reset-password", "carol").first, "no password")
+        assertEquals(2, admin("reset-password", "carol", "--admin", input = "another-password\n").first)
     }
 
     @Test

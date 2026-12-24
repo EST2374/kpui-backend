@@ -62,9 +62,17 @@ public data class LoginRequest(val username: String, val password: String, val d
 
 /** `Invite`: the answer to making one, the only time its token is shown. */
 @Serializable
-public data class InviteView(val token: String, val expiresAt: String) {
-    override fun toString(): String = "InviteView(expiresAt=$expiresAt)"
+public data class InviteView(val id: String, val token: String, val expiresAt: String) {
+    override fun toString(): String = "InviteView(id=$id, expiresAt=$expiresAt)"
 }
+
+/** `OpenInvite`: one that nobody used yet, without its token; [createdBy] is the username of the admin who made it. */
+@Serializable
+public data class OpenInvite(val id: String, val role: String, val createdAt: String, val expiresAt: String, val createdBy: String? = null)
+
+/** `InviteList`. */
+@Serializable
+public data class InviteList(val items: List<OpenInvite>)
 
 /** `RegisterRequest`. */
 @Serializable

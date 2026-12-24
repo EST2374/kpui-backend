@@ -96,6 +96,9 @@ function showSignIn(message) {
   requests = [];
   syncToken = status = null;
   hideInvite();
+  invites = [];
+  withdrawing = null;
+  showInvites();
   showForm(Boolean(setup));
   if (setup) $("token").value = setup;
   $("token-row").hidden = !creating || Boolean(setup);
@@ -391,6 +394,57 @@ function showPeople() {
   $("people").textContent = others <= 0 ? "Only you have an account here." : others === 1 ? "One other account." : `${others} other accounts.`;
 }
 
+/** The invites nobody used yet, and the one that a click asked about before withdrawing it. */
+let invites = [];
+let withdrawing = null;
+
+async function loadInvites(signal) {
+  const open = (await getJson("/api/v1/invites", { signal })).items;
+  // Asked every few seconds: the same ones stay as they are, with the focus that a button has.
+  if (JSON.stringify(open) === JSON.stringify(invites)) return;
+  invites = open;
+  showInvites();
+}
+
+function showInvites() {
+  $("open-invites").hidden = !invites.length;
+  $("invites").replaceChildren(
+    ...invites.map((invite) => {
+      const item = make("li");
+      const by = invite.created_by === readSession()?.account.username ? "you" : invite.created_by || "the command line";
+      item.append(make("span", "name", `Made ${moment(invite.created_at)} by ${by}`));
+      const asked = withdrawing === invite.id;
+      const button = make("button", asked ? "danger" : "", asked ? "Yes, withdraw" : "Withdraw");
+      button.addEventListener("click", () => (asked ? withdraw(invite) : askToWithdraw(invite)));
+      item.append(button);
+      const until = `Good until ${new Date(invite.expires_at).toLocaleDateString()}`;
+      item.append(make("span", "meta", asked ? "Whoever has it can no longer make an account with it." : invite.role === "admin" ? `${until}, makes an admin` : until));
+      return item;
+    }),
+  );
+}
+
+function askToWithdraw(invite) {
+  withdrawing = invite.id;
+  showInvites();
+  $("invites").querySelector(".danger")?.focus();
+}
+
+async function withdraw(invite) {
+  withdrawing = null;
+  $("invite-error").hidden = true;
+  try {
+    await api(`/api/v1/invites/${invite.id}`, { method: "DELETE" });
+    // The text to send, if it is this invite's, is worth nothing now.
+    if ($("invited").dataset.id === invite.id) hideInvite();
+  } catch (error) {
+    $("invite-error").textContent = error.status === 404 ? "This invite was used already, or ran out." : messageFor(error);
+    $("invite-error").hidden = false;
+  }
+  showInvites();
+  await loadInvites().catch(() => {});
+}
+
 async function invite() {
   $("invite").disabled = true;
   $("invite-error").hidden = true;
@@ -401,7 +455,9 @@ async function invite() {
     const lines = [`An invite to my kpui server, until ${made.expires_at.slice(0, 10)}.`, home && `Server: ${home}`, `Invite: ${made.token}`];
     $("invite-token").textContent = lines.filter(Boolean).join("\n");
     $("invited").hidden = false;
+    $("invited").dataset.id = made.id;
     $("invite").textContent = "Invite one more";
+    loadInvites().catch(() => {});
   } catch (error) {
     $("invite-error").textContent = messageFor(error);
     $("invite-error").hidden = false;
@@ -438,6 +494,10 @@ const MEANING = {
   "POST /api/v1/auth/refresh": "Renewed its sign-in",
   "POST /api/v1/auth/logout": "Signed out",
   "POST /api/v1/invites": "Made an invite",
+  "GET /api/v1/invites": "Listed the open invites",
+  "DELETE /api/v1/invites/{invite_id}": "Withdrew an invite",
+  "POST /api/v1/account/export": "Downloaded everything of the account",
+  "DELETE /api/v1/account": "Erased the account",
   "POST /api/v1/account/password": "Changed the password",
   "GET /api/v1/account": "Read the account",
   "GET /api/v1/account/storage": "Read the storage in use",
@@ -603,10 +663,14 @@ function watch() {
   const refreshState = once(async (signal) => {
     await loadDevices(signal);
     await loadStatus(signal);
+    await loadInvites(signal);
     showItems();
     showRequests();
   }, signal);
-  const refreshStatus = once(loadStatus, signal);
+  const refreshStatus = once(async (signal) => {
+    await loadStatus(signal);
+    await loadInvites(signal);
+  }, signal);
 
   keepStream("/api/v1/events", signal, refreshItems, (events) => {
     // Another set of spaces: what is stored may have grown or shrunk without a change.

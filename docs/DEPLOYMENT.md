@@ -100,7 +100,8 @@ thumbnail from the server.
 
 Further accounts come from invites: an admin makes one in the app (Sync, "Invite someone") or in the
 live view, or on the server with
-`docker compose ... exec server /opt/kpui-backend/bin/kpui-backend admin invite`.
+`docker compose ... exec server /opt/kpui-backend/bin/kpui-backend admin invite`. The app and the live
+view list the invites nobody used yet, and withdraw one that went to the wrong person.
 
 Someone who forgot their password gets a new one there with `admin reset-password <username>`,
 and with `--totp-off` when the phone with the authenticator app is gone too. Nobody else can: the

@@ -21,6 +21,8 @@ public data class Problem(
     val detail: String? = null,
     /** Field errors of a `request.invalid` problem. */
     val errors: List<FieldError>? = null,
+    /** The oldest contract the server takes, in a `client.outdated` problem. */
+    val oldestContract: String? = null,
 )
 
 /** One invalid field of a request. */

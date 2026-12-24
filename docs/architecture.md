@@ -73,7 +73,27 @@ server ──► notes, files, photos, pim, push, oidc, chat, feedback, privacy 
 - Change notifications are Server-Sent Events (`/api/v1/events`); WebSockets only where a
   module needs both directions at low latency.
 - Requests carry a `User-Agent` of the form `kpui-<app>/<version> (<platform>)` and nothing
-  else that identifies the device.
+  else that identifies the device. The server neither stores nor logs it.
+
+### Versions
+
+Apps and servers are updated apart from each other. The apps come from F-Droid or the project's
+own repository when the phone gets to it; a server at home is updated when its owner gets to it.
+
+- **Both say what they speak.** The header `Kpui-Contract` carries the version of
+  `api/openapi.yaml` an app was built against, and in every answer the one the server serves
+  (`server/ContractVersions.kt`). A change to the contract raises `info.version`, and
+  `ContractVersion.CURRENT` with it; a test compares the two.
+- **Changes only add**, so an older app is served without anybody thinking of it.
+- **Something has to go:** first the contract marks it `deprecated` and the apps stop using it.
+  `ContractVersion.OLDEST` rises to the version that marked it, and the thing goes, only in a
+  release of the server at least six months after the apps that no longer need it. The changelog
+  says so. Apps older than that get a 426 (`client.outdated`), keep their data and say that they
+  need an update.
+- **What stays open to every app**, however old: exporting and erasing the account, signing out,
+  listing and removing devices, the feedback form, and renewing the tokens these need.
+- **The server is the older one:** the app compares the header with what it needs, and says that
+  the server needs an update instead of failing on a collection the server does not know.
 
 ## Authentication and devices
 

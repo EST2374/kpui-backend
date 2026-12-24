@@ -5,6 +5,11 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Apps and servers of different age understand each other: every answer names the contract the
+  server serves in the header `Kpui-Contract`, and an app that names its own and is older than
+  the server takes gets a 426 with `client.outdated` and `oldest_contract`. Nothing is refused
+  yet: every contract since 0.1.0 is served. Whoever cannot update can still export and erase the
+  account, sign out and remove devices. Contract 0.21.0.
 - Admins make invites without a command line: with the button "Invite someone" in the live view, and
   in the apps. An invite makes one member's account within seven days. Contract 0.20.0:
   `createInvite`.

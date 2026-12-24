@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.20.0
+  version: 0.21.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -14,6 +14,15 @@ info:
     - Lists page with an opaque `cursor` and a `limit`; responses carry `next_cursor`.
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
+    - Every answer below `/api/` and that of `/healthz` name the version of this contract that
+      the server serves, in the header `Kpui-Contract: 0.21.0`. An app names the one it was built
+      against in the same header, so that both can say what is wrong when they are of different
+      age. A server that is older than an app lacks what the app needs (`sync.unknown_collection`,
+      a 404), and the header says so before anything fails; a server without the header is older
+      than 0.21.0. An app older than the server takes gets a 426 with `client.outdated` and
+      `oldest_contract` from every operation that documents it. The others stay open to it: whoever
+      cannot update still signs out, removes a device, exports and erases. A request without the
+      header, or with something else in it, is served.
 
     Status 0.1.x: the MVP's routes (accounts, devices, sync, notes and tasks; roadmap B1 to
     B5). 0.2.x: blobs and their uploads (B6). 0.3.x: shared spaces (B7). 0.4.x: push (B10). 0.5.x: API tokens and adding a device by
@@ -21,6 +30,7 @@ info:
     `files` and `folders` collections (B8). 0.9.x: photos, albums and the server's analysis of
     a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
     `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14). 0.17.x: the live view.
+    0.21.x: the header `Kpui-Contract`.
 
     Contacts are also served over CardDAV (RFC 6352) and calendars over CalDAV (RFC 4791) for
     every other app, from the same entities: `/.well-known/carddav` and `/.well-known/caldav`
@@ -242,6 +252,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /.well-known/assetlinks.json:
@@ -533,6 +545,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -561,6 +575,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/invites:
@@ -582,6 +598,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/auth/refresh:
     post:
       operationId: refreshSession
@@ -704,6 +722,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: startTotp
       tags: [account]
@@ -734,6 +754,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     delete:
@@ -757,6 +779,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/account/totp/confirm:
@@ -788,6 +812,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/account/totp/recovery-codes:
     post:
       operationId: renewRecoveryCodes
@@ -814,6 +840,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -833,6 +861,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: createPasskey
       tags: [passkeys]
@@ -865,6 +895,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/account/passkeys/options:
     post:
       operationId: startPasskeyRegistration
@@ -900,6 +932,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/account/passkeys/{passkey_id}:
@@ -934,6 +968,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     delete:
       operationId: deletePasskey
       tags: [passkeys]
@@ -950,6 +986,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/devices:
     get:
@@ -1020,6 +1058,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     delete:
       operationId: revokeDevice
       tags: [devices]
@@ -1062,6 +1102,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1084,6 +1126,8 @@ paths:
                 $ref: "#/components/schemas/PasskeyRequestOptions"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/auth/passkey:
@@ -1117,6 +1161,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1140,6 +1186,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/tokens:
     get:
@@ -1158,6 +1206,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: createApiToken
       tags: [tokens]
@@ -1187,6 +1237,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/tokens/{token_id}:
@@ -1209,6 +1261,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/spaces:
     get:
@@ -1231,6 +1285,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: createSpace
       tags: [spaces]
@@ -1255,6 +1311,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/join:
@@ -1288,6 +1346,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/{space_id}:
@@ -1310,6 +1370,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     patch:
       operationId: renameSpace
       tags: [spaces]
@@ -1335,6 +1397,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     delete:
       operationId: deleteSpace
       tags: [spaces]
@@ -1354,6 +1418,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/members:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1374,6 +1440,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/members/{account_id}:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1412,6 +1480,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     delete:
       operationId: removeMember
       tags: [spaces]
@@ -1433,6 +1503,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/invitations:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1466,6 +1538,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     get:
@@ -1485,6 +1559,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/invitations/{invitation_id}:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1506,6 +1582,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/sync/changes:
     get:
@@ -1562,6 +1640,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/sync/push:
@@ -1597,6 +1677,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/events:
@@ -1625,6 +1707,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/account/storage:
     get:
       operationId: getStorage
@@ -1641,6 +1725,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/uploads:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1683,6 +1769,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "507":
@@ -1719,6 +1807,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     patch:
       operationId: appendUpload
       tags: [blobs]
@@ -1781,6 +1871,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     delete:
       operationId: cancelUpload
       tags: [blobs]
@@ -1794,6 +1886,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/blobs/{sha256}:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -1861,6 +1955,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/spaces/{space_id}/blobs/{sha256}/analysis:
     parameters:
@@ -1910,6 +2006,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "507":
@@ -1933,6 +2031,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     put:
       operationId: setDeviceKeys
       tags: [keys]
@@ -1968,6 +2068,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/account/recovery-key:
@@ -1988,6 +2090,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     put:
       operationId: setRecoveryKey
       tags: [keys]
@@ -2017,6 +2121,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/keys/signatures:
@@ -2069,6 +2175,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/{space_id}/keys:
@@ -2096,6 +2204,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: createSpaceKey
       tags: [keys]
@@ -2129,6 +2239,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/spaces/{space_id}/keys/envelopes:
@@ -2154,6 +2266,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/spaces/{space_id}/keys/{key_id}/envelopes:
     parameters:
       - $ref: "#/components/parameters/SpaceId"
@@ -2192,6 +2306,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -2213,6 +2329,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
   /api/v1/server/requests:
     get:
       operationId: streamRequests
@@ -2242,6 +2360,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
 
   /api/v1/feedback:
     post:
@@ -2321,6 +2441,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/devices/current/push:
@@ -2341,6 +2463,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     put:
@@ -2373,6 +2497,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
     delete:
@@ -2387,6 +2513,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/devices/current/push/test:
@@ -2407,6 +2535,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "502":
@@ -2519,6 +2649,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/OAuthError"
+    ClientOutdated:
+      description: |
+        The request's `Kpui-Contract` is older than this server takes; `oldest_contract` is the
+        oldest it does (`client.outdated`). The app stops syncing until it is updated and keeps
+        what it has. Nothing of the request was done.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     TooManyRequests:
       description: Rate limit reached; retry after the `Retry-After` header's seconds.
       headers:
@@ -2779,7 +2918,7 @@ components:
             `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
             `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`,
             `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`,
-            `chat.unavailable`.
+            `chat.unavailable`, `client.outdated`.
           examples: [auth.invalid_credentials]
         errors:
           type: array
@@ -2792,6 +2931,10 @@ components:
                 type: string
               message:
                 type: string
+        oldest_contract:
+          type: string
+          description: The oldest contract version the server takes, in a `client.outdated` problem.
+          examples: [0.15.0]
 
     Platform:
       type: string

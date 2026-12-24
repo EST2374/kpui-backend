@@ -454,8 +454,9 @@ Whoever forgot the password sets a new one with
 ### Its backups
 
 The server backs itself up once a day, or as soon as it runs again, and before an update changes its
-database. A backup is a folder with the database, the files and photos and the certificate; the live
-view shows when the last one was made. All of the last two days are kept, then one a day for seven
+database; "Back up now" in the live view or `laptop.sh backup` makes one at once. A backup is a
+folder with the database, the files and photos and the certificate; the live view shows when the last
+one was made. All of the last two days are kept, then one a day for seven
 days, then one a week for three weeks. Files and photos that did not change take no space again.
 
 ```sh

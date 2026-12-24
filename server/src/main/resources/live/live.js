@@ -95,6 +95,7 @@ function showSignIn(message) {
   lastRequest = new Map();
   requests = [];
   syncToken = status = null;
+  backupError = null;
   hideInvite();
   invites = [];
   withdrawing = null;
@@ -386,7 +387,29 @@ function showBackup() {
   if (!backups) return;
   $("backup").textContent = backups.failed ? "Failed, see the log" : backups.last_at ? moment(backups.last_at) : "None yet";
   $("backup").classList.toggle("error", backups.failed);
-  $("backup-tile").title = `${backups.kept} kept`;
+  $("backup-note").textContent = backupError || `${backups.kept} kept`;
+  $("backup-note").classList.toggle("error", Boolean(backupError));
+  $("back-up").disabled = backingUp;
+  $("back-up").textContent = backingUp ? "Backing up…" : "Back up now";
+}
+
+let backingUp = false;
+let backupError = null;
+
+/** Backs the server up now; with many photos that takes a while. */
+async function backUp() {
+  backingUp = true;
+  backupError = null;
+  showBackup();
+  try {
+    status.backups = await (await api("/api/v1/server/backups", { method: "POST" })).json();
+  } catch (error) {
+    backupError = messageFor(error);
+    if (error.code === "server.backup_failed") status.backups.failed = true;
+  } finally {
+    backingUp = false;
+    if (status) showBackup();
+  }
 }
 
 function showPeople() {
@@ -506,6 +529,7 @@ const MEANING = {
   "POST /api/v1/spaces/{space_id}/uploads": "Started an upload",
   "GET /api/v1/server/requests": "Watched the requests",
   "GET /api/v1/server/status": "Read the server's state",
+  "POST /api/v1/server/backups": "Backed the server up",
   "GET /healthz": "Checked that the server runs",
   "GET /readyz": "Checked that the server is ready",
 };
@@ -726,6 +750,7 @@ $("username").addEventListener("change", smallUsername);
 $("switch").addEventListener("click", () => showForm(!creating));
 $("sign-out").addEventListener("click", signOut);
 $("invite").addEventListener("click", invite);
+$("back-up").addEventListener("click", backUp);
 $("show-own").addEventListener("change", showRequests);
 for (const element of document.querySelectorAll(".address")) element.textContent = location.host;
 

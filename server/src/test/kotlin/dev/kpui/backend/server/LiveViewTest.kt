@@ -181,6 +181,7 @@ class LiveViewTest {
         assertNull(services.live)
         assertEquals(HttpStatusCode.NotFound, get("/api/v1/server/status", alice).status)
         assertEquals(HttpStatusCode.NotFound, get("/api/v1/server/requests", alice).status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/server/backups") { bearerAuth(alice.accessToken) }.status)
         assertEquals(HttpStatusCode.NotFound, plainClient.get("/live").status)
     }
 

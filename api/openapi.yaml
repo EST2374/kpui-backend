@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.24.0
+  version: 0.25.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,7 +15,7 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
     - Every answer below `/api/` and that of `/healthz` name the version of this contract that
-      the server serves, in the header `Kpui-Contract: 0.24.0`. An app names the one it was built
+      the server serves, in the header `Kpui-Contract: 0.25.0`. An app names the one it was built
       against in the same header, so that both can say what is wrong when they are of different
       age. A server that is older than an app lacks what the app needs (`sync.unknown_collection`,
       a 404), and the header says so before anything fails; a server without the header is older
@@ -2409,6 +2409,36 @@ paths:
           $ref: "#/components/responses/NotFound"
         "426":
           $ref: "#/components/responses/ClientOutdated"
+  /api/v1/server/backups:
+    post:
+      operationId: makeBackup
+      tags: [server]
+      summary: Back the server up now, as it does by itself once a day.
+      description: |
+        Answers when the backup is made, which takes a while where much is stored; it is made to its
+        end also when the client leaves before that. A server that makes no backups of itself
+        (`ServerStatus.backups` is missing) answers 404.
+      responses:
+        "201":
+          description: How the backups stand with the new one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupsStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
+        "500":
+          description: No backup was made (`server.backup_failed`); the server's log says why.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /api/v1/server/requests:
     get:
       operationId: streamRequests
@@ -2995,7 +3025,7 @@ components:
             `push.delivery_failed`, `photos.unsupported`, `photos.too_large`,
             `sync.encryption_required`, `sync.unknown_key`, `keys.device_keys_set`,
             `keys.device_keys_missing`, `keys.key_exists`, `keys.recipient_unknown`,
-            `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`,
+            `keys.signature_invalid`, `keys.recovery_key_missing`, `feedback.tracker_failed`, `server.backup_failed`,
             `chat.unavailable`, `client.outdated`.
           examples: [auth.invalid_credentials]
         errors:

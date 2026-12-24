@@ -21,14 +21,17 @@
         <input id="token" autocomplete="off" spellcheck="false">
       </label>
       <label>Username
-        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required>
       </label>
+      <p id="username-hint" class="hint" hidden>One word to sign in with, such as anna or anna_92. Capital letters become small ones.</p>
       <label id="name-row" hidden>Your name
-        <input id="name" autocomplete="name" maxlength="64">
+        <input id="name" autocomplete="name" maxlength="64" aria-describedby="name-hint">
       </label>
+      <p id="name-hint" class="hint" hidden>As people read it, such as Anna Berg.</p>
       <label>Password
-        <input id="password" type="password" autocomplete="current-password" maxlength="1024" required>
+        <input id="password" type="password" autocomplete="current-password" maxlength="1024" aria-describedby="password-hint" required>
       </label>
+      <p id="password-hint" class="hint" hidden>At least 10 characters.</p>
       <label id="code-row" hidden>Code from your authenticator app
         <input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="64">
       </label>

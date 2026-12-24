@@ -25,6 +25,7 @@ class AdminTest {
         assertEquals(0, code, output)
         assertEquals(Roles.ADMIN, assertNotNull(services.auth.findAccount("carol")).role)
         assertEquals(1, admin("create-user", "carol", "Carol", input = "carol-password\n").first, "the username is taken")
+        assertEquals(1, admin("create-user", "Carol", "Carol", input = "carol-password\n").first, "taken in small letters too")
         assertEquals(1, admin("create-user", "dave", "Dave", input = "short\n").first, "the password is too short")
     }
 

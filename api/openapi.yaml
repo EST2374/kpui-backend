@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.17.0
+  version: 0.18.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -2799,6 +2799,7 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+          description: Capital and small letters are the same.
         password:
           type: string
           minLength: 1
@@ -2824,7 +2825,8 @@ components:
           writeOnly: true
         username:
           type: string
-          pattern: "^[a-z0-9][a-z0-9._-]{1,31}$"
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$"
+          description: Kept in small letters; `Account.username` says how.
         display_name:
           type: string
           minLength: 1

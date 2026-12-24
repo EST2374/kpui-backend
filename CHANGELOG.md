@@ -5,6 +5,11 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Usernames may be typed with capital letters when an account is made, by the API, the live view
+  and the command line; they are kept in small letters, as signing in already took them. The live
+  view's form says in plain words what to change about a username or a password, before it asks
+  the server, and after the first account it asks to sign in and not to make it again. Contract
+  0.18.0: `RegisterRequest.username` allows capital letters.
 - The live view: with `kpui.live-view.enabled` (`KPUI_LIVE_VIEW`; off by default) an admin can
   watch the server at `/live`: the requests as they are answered, the own devices and which are
   connected, the own notes and other items as they arrive. Of other accounts it shows only that

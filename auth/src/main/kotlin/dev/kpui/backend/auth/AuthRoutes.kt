@@ -193,7 +193,7 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 request.totpCode?.let { length("totp_code", it, 1, 64) }
                 device(request.device)
             }
-            val username = "user:" + request.username.lowercase()
+            val username = "user:" + Auth.usernameOf(request.username)
             val address = "addr:" + call.clientAddress(trustForwarded)
             (limits.loginPerUsername.retryAfter(username) ?: limits.loginPerAddress.retryAfter(address))?.let { throw rateLimited(it) }
             val session = try {
@@ -213,8 +213,8 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             val request = call.receive<RegisterRequest>()
             validate {
                 length("invite_token", request.inviteToken, 1, 256)
-                check("username", Auth.USERNAME.matches(request.username)) {
-                    "must have 2 to 32 characters: a-z, 0-9, '.', '_' and '-', starting with a letter or digit"
+                check("username", Auth.USERNAME.matches(Auth.usernameOf(request.username))) {
+                    "must have 2 to 32 characters: letters from a to z, digits, '.', '_' and '-', and start with a letter or a digit"
                 }
                 length("display_name", request.displayName, 1, 64)
                 length("password", request.password, Auth.MIN_PASSWORD, 1024)

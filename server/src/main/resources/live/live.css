@@ -47,6 +47,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .card { padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
 .dim { color: var(--dim); }
 .error { color: var(--bad); }
+.hint { margin-top: -8px; color: var(--dim); font-size: 13px; }
 .grow { flex: 1; }
 .notice { padding: 24px; }
 

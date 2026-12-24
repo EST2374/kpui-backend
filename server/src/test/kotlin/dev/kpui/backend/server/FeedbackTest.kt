@@ -108,10 +108,10 @@ class FeedbackTest {
     }
 
     @Test
-    fun theIssueSaysWhatTheSenderChoseToAddAndMentionsNobody() = feedbackTest { tracker ->
+    fun theIssueSaysWhatTheSenderChoseToAddAndMentionsNothing() = feedbackTest { tracker ->
         // Without the tick there is no version and no platform; without an address no row.
         assertEquals(HttpStatusCode.Created, send("""{"app":"Notes","kind":"bug","text":"The app closes when I rotate the phone while a very long note is open, every time"}""").status)
-        assertEquals(HttpStatusCode.Created, send("""{"app":"Launcher","kind":"other","text":"@EST2374 and @octo-org/everyone: thanks!\n\nSee #1.","contact":"  "}""").status)
+        assertEquals(HttpStatusCode.Created, send("""{"app":"Launcher","kind":"other","text":"@EST2374 and @octo-org/everyone: thanks!\n\nSee octo-org/example#1 and https://github.com/octo-org/example/issues/2.","contact":"  "}""").status)
         val (bug, other) = tracker.issues
         assertEquals("[Notes] Bug: The app closes when I rotate the phone while a very long no…", bug.title)
         assertEquals(60, bug.title.removePrefix("[Notes] Bug: ").length)
@@ -122,6 +122,8 @@ class FeedbackTest {
         // GitHub would notify whoever a report names; a zero-width space after the @ prevents it.
         assertFalse(Regex("@[A-Za-z]").containsMatchIn(other.title + other.body), other.body)
         assertTrue("@\u200BEST2374" in other.body)
+        // Nor does the issue a report names get a line that the project mentioned it.
+        assertTrue("See octo-org/example#\u200B1 and https://redirect.github.com/octo-org/example/issues/2." in other.body, other.body)
         assertEquals(0, contactRows())
     }
 

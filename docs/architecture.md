@@ -586,8 +586,11 @@ mail.
 
 - **Open to anyone, so narrow.** No sign-in: the senders have no account. One client address
   sends a few reports an hour and everyone together not many more (counted in memory, the
-  address never stored or logged); fields and lengths are checked; `@` is written so that a
-  report mentions, and so notifies, nobody under the project's name.
+  address never stored or logged); fields and lengths are checked. A report
+  mentions, and so notifies, nobody under the project's name, and refers to no issue, pull
+  request or commit, where GitHub would write that the project mentioned it: a zero-width space
+  breaks `@name`, `#1` and `GH-1`, addresses on github.com go through `redirect.github.com`, and
+  Markdown links, HTML and entities, which could hide one of these, stay plain text.
 - **The address a sender leaves** to be answered at stays out of the public issue. It is kept
   beside the issue's number (`feedback_contacts`), read by the operator with
   `kpui-backend admin feedback-contacts`, deleted with `admin feedback-forget` or by the

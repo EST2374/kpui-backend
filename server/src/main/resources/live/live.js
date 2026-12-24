@@ -95,6 +95,7 @@ function showSignIn(message) {
   lastRequest = new Map();
   requests = [];
   syncToken = status = null;
+  hideInvite();
   showForm(Boolean(setup));
   if (setup) $("token").value = setup;
   $("token-row").hidden = !creating || Boolean(setup);
@@ -361,6 +362,7 @@ async function loadStatus(signal) {
   showUptime();
   showDevices();
   showHome();
+  showPeople();
 }
 
 /** Where a phone in the same network finds the server, and the code that its app will ask about. */
@@ -371,6 +373,36 @@ function showHome() {
   if (!home) return;
   $("home-addresses").textContent = home.addresses.join(" or ") || "This computer is in no network now.";
   $("home-code").textContent = home.code;
+}
+
+function showPeople() {
+  const others = status.accounts - 1;
+  $("people").textContent = others <= 0 ? "Only you have an account here." : others === 1 ? "One other account." : `${others} other accounts.`;
+}
+
+async function invite() {
+  $("invite").disabled = true;
+  $("invite-error").hidden = true;
+  try {
+    const made = await (await api("/api/v1/invites", { method: "POST" })).json();
+    // The words are those of the apps, which read the server and the token out of the whole text.
+    const home = status?.home_network?.addresses[0];
+    const lines = [`An invite to my kpui server, until ${made.expires_at.slice(0, 10)}.`, home && `Server: ${home}`, `Invite: ${made.token}`];
+    $("invite-token").textContent = lines.filter(Boolean).join("\n");
+    $("invited").hidden = false;
+    $("invite").textContent = "Invite one more";
+  } catch (error) {
+    $("invite-error").textContent = messageFor(error);
+    $("invite-error").hidden = false;
+  } finally {
+    $("invite").disabled = false;
+  }
+}
+
+function hideInvite() {
+  $("invite-token").textContent = "";
+  $("invited").hidden = $("invite-error").hidden = true;
+  $("invite").textContent = "Invite someone";
 }
 
 function showUptime() {
@@ -394,6 +426,7 @@ const MEANING = {
   "POST /api/v1/auth/register": "Created an account",
   "POST /api/v1/auth/refresh": "Renewed its sign-in",
   "POST /api/v1/auth/logout": "Signed out",
+  "POST /api/v1/invites": "Made an invite",
   "GET /api/v1/account": "Read the account",
   "GET /api/v1/account/storage": "Read the storage in use",
   "GET /api/v1/devices": "Listed the devices",
@@ -616,6 +649,7 @@ $("form").addEventListener("submit", submitForm);
 $("username").addEventListener("change", smallUsername);
 $("switch").addEventListener("click", () => showForm(!creating));
 $("sign-out").addEventListener("click", signOut);
+$("invite").addEventListener("click", invite);
 $("show-own").addEventListener("change", showRequests);
 for (const element of document.querySelectorAll(".address")) element.textContent = location.host;
 

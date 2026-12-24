@@ -80,7 +80,7 @@ server ──► notes, files, photos, pim, push, oidc, chat, feedback, privacy 
 - **Accounts** have a username (kept in small letters, so that `Anna` and `anna` are one account), a display name, an Argon2id password hash and a role (`admin`
   or `member`). No e-mail address is needed. The first account comes from a one-time setup
   token printed at the first start (or `kpui-backend admin create-user`); others join with an
-  invite token an admin makes. So a family installation needs no mail server and keeps no
+  invite token an admin makes (`createInvite`, or `admin invite` on the server). So a family installation needs no mail server and keeps no
   addresses.
 - **A device session per device.** Signing in names the device (`Pixel 8`, `Laptop`) and its
   platform and returns an access token (1 hour) and a refresh token (90 days, renewed with

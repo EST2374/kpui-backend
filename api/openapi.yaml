@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.19.0
+  version: 0.20.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -563,6 +563,25 @@ paths:
           $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/invites:
+    post:
+      operationId: createInvite
+      tags: [auth]
+      summary: Make an invite for one new account; admins only.
+      description: |
+        Whoever has the token can make one member's account with it (`register`), within seven days.
+        Other accounts than an admin's get a 403 with `auth.admin_required`.
+      responses:
+        "201":
+          description: The invite, only this once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invite"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/auth/refresh:
     post:
       operationId: refreshSession
@@ -2815,6 +2834,15 @@ components:
           description: |
             For accounts with TOTP on: six digits from the authenticator app, or a recovery
             code (dashes and spaces are ignored).
+    Invite:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token:
+          type: string
+          description: Only its hash is stored, so it is shown once.
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
     RegisterRequest:
       type: object
       required: [invite_token, username, display_name, password, device]

@@ -311,6 +311,9 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             post("/devices/link") {
                 call.respond(HttpStatusCode.Created, auth.createDeviceLink(call.principal))
             }
+            post("/invites") {
+                call.respond(HttpStatusCode.Created, auth.invite(call.principal))
+            }
             get("/tokens") {
                 call.respond(auth.apiTokens(call.principal))
             }

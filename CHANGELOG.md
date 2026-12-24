@@ -5,6 +5,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Admins make invites without a command line: with the button "Invite someone" in the live view, and
+  in the apps. An invite makes one member's account within seven days. Contract 0.20.0:
+  `createInvite`.
 - The server can be found in the own network: while `kpui.home-network.port` is on, it answers
   searches for `_kpui._tcp` over multicast DNS (UDP port 5353) with its port and its code, so the
   apps need no address and find it again when the router gives it another one. It never speaks

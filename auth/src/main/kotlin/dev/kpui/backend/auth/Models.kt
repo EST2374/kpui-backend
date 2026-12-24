@@ -60,6 +60,12 @@ public data class LoginRequest(val username: String, val password: String, val d
     override fun toString(): String = "LoginRequest(username=$username, device=$device)"
 }
 
+/** `Invite`: the answer to making one, the only time its token is shown. */
+@Serializable
+public data class InviteView(val token: String, val expiresAt: String) {
+    override fun toString(): String = "InviteView(expiresAt=$expiresAt)"
+}
+
 /** `RegisterRequest`. */
 @Serializable
 public data class RegisterRequest(

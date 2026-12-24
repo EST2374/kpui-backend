@@ -417,16 +417,19 @@ made in the live view. Without the cable the app keeps working and syncs the nex
 
 (or "Allow phones over Wi-Fi" in the entry's menu) opens a second port, 8443, to the network the
 computer is in. It speaks HTTPS with a certificate that the server made itself. The live view then
-shows under "Connect a phone" the address to enter in the app and a code. The app shows the code of
+shows under "Connect a phone" an address and a code. In the app choose "Find it in my network", or
+enter the address. The app shows the code of
 the server it reached: go on only if both are the same, as this is what tells your server from
 another machine that answers in its place. The app asks once and then trusts this server alone.
 
 - A firewall on the computer has to let the port in, for example
-  `sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp`.
+  `sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp`. For the apps to find the server
+  by themselves, UDP port 5353 as well.
 - The port is open in every network the computer joins, to everyone in it. They need a password to
   get anywhere, but in a network of strangers turn it off: `laptop.sh wifi off`.
-- When the router gives the computer another address, sign in again with the new one. Routers can
-  keep a computer's address the same; look for "DHCP reservation" in its settings.
+- When the router gives the computer another address, the apps search for the server and go on
+  there. Some networks (of guests, of schools) keep their devices apart: there nothing is found, and
+  mostly nothing is reached either.
 - The certificate is `home-network.p12` in the data directory. If it is lost, the server makes
   another one with another code, and the apps ask again.
 

@@ -604,4 +604,6 @@ mail.
   in the live view, and the app then accepts this certificate and no other, whatever address the
   server has. It is trust on first use with something to compare. The live view answers 404 there,
   and the server refuses to start with the port and `trust-forwarded-headers` both on, as the port
-  is reached without a proxy.
+  is reached without a proxy. While the port is on, `server/ServiceDiscovery.kt` answers searches
+  for `_kpui._tcp` (DNS-SD over multicast DNS) with the port and the code. Anybody could answer
+  so: an app takes from it only where to look, and the certificate decides.

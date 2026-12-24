@@ -3,6 +3,7 @@ package dev.kpui.backend.server
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.nio.file.Files
@@ -130,19 +131,23 @@ public class HomeNetwork(
         }
 
         /**
-         * This computer's IPv4 addresses in its networks. Bridges of containers and virtual
+         * The networks this computer is in with an IPv4 address. Bridges of containers and virtual
          * machines have addresses too, but no phone reaches the computer there.
          */
-        private fun ownHosts(): List<String> = try {
+        internal fun ownNetworks(): List<NetworkInterface> = try {
             NetworkInterface.getNetworkInterfaces().asSequence()
                 .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.isPointToPoint && VIRTUAL.none(it.name::startsWith) }
-                .flatMap { it.inetAddresses.asSequence() }
-                .filter { it is Inet4Address && !it.isLinkLocalAddress }
-                .map { it.hostAddress }
+                .filter { addressesIn(it).any() }
                 .toList()
         } catch (e: SocketException) {
             emptyList()
         }
+
+        /** This computer's addresses in [ownNetworks]. */
+        internal fun ownHosts(): List<String> = ownNetworks().flatMap { addressesIn(it).map(InetAddress::getHostAddress) }
+
+        private fun addressesIn(network: NetworkInterface): Sequence<InetAddress> =
+            network.inetAddresses.asSequence().filter { it is Inet4Address && !it.isLinkLocalAddress }
 
         private val VIRTUAL = listOf("docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "podman", "cni")
     }

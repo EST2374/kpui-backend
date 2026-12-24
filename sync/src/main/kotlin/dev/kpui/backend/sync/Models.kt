@@ -80,6 +80,8 @@ public data class ChangeBatch(
     val token: String,
     val hasMore: Boolean,
     val reset: Boolean,
+    /** Whether the reset is one after a restore: the server may lack what the client once sent. */
+    val restored: Boolean = false,
 )
 
 /**

@@ -64,26 +64,29 @@ public object AdminCommand {
             }
             "backup" -> {
                 // SQLite only: PostgreSQL is backed up with pg_dump (deploy/backup.sh).
-                if (words.size != 2) {
-                    err.println("Usage: kpui-backend admin backup <file>")
+                if (words.size > 2) {
+                    err.println("Usage: kpui-backend admin backup [<file>]")
                     return 2
                 }
                 if (services.db.dialect != Dialect.SQLITE) {
                     err.println("admin backup copies SQLite; back up PostgreSQL with pg_dump (deploy/backup.sh)")
                     return 1
                 }
+                val backups = services.backups
+                if (words.size == 1 && backups == null) {
+                    err.println("Backups are off (kpui.backups.enabled). For a copy of the database alone: kpui-backend admin backup <file>")
+                    return 1
+                }
+                if (words.size == 1) {
+                    out.println("Backed up to ${backups!!.make()}")
+                    return 0
+                }
                 val target = File(words[1])
                 if (target.exists()) {
                     err.println("$target exists already")
                     return 1
                 }
-                // A consistent copy while the server runs: VACUUM INTO reads one snapshot.
-                services.db.read { connection ->
-                    connection.prepareStatement("VACUUM INTO ?").use {
-                        it.setString(1, target.path)
-                        it.execute()
-                    }
-                }
+                services.db.copyTo(target.toPath())
                 out.println("Backed up to $target")
                 0
             }

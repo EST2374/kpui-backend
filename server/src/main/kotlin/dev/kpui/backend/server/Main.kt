@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.sql.SQLException
 import kotlin.system.exitProcess
 
 /** Starts the server: settings, database and schema, then HTTP. */
@@ -42,10 +43,21 @@ public fun main(args: Array<String>) {
     val config = ServerConfig.load(commandLine)
     Files.createDirectories(config.dataDir)
     val db = Database.connect(config.db)
+    val backups = config.backupsDir?.let { Backups(db, it, config.dataDir) }
+    // Before a new version changes the database: the way back from an update.
+    if (backups != null && db.isOlderThanSchema()) {
+        try {
+            runBlocking { backups.make() }
+        } catch (e: IOException) {
+            log.error("Backing up before the update of the database failed", e)
+        } catch (e: SQLException) {
+            log.error("Backing up before the update of the database failed", e)
+        }
+    }
     migrateWhenReachable(db, log)
     runBlocking { ServerState.epoch(db) }
     val blobStore = config.s3?.let { S3BlobStore(it) } ?: FileBlobStore(config.dataDir.resolve("blobs"))
-    val homeNetwork = config.homeNetworkPort?.let { HomeNetwork.open(it, config.dataDir.resolve("home-network.p12")) }
+    val homeNetwork = config.homeNetworkPort?.let { HomeNetwork.open(it, config.dataDir.resolve(Backups.HOME_NETWORK)) }
     val services = Services(
         db,
         trustForwardedHeaders = config.trustForwardedHeaders,
@@ -61,6 +73,7 @@ public fun main(args: Array<String>) {
         chatConfig = config.chat,
         liveView = config.liveView,
         homeNetwork = homeNetwork,
+        backups = backups,
     )
 
     commandLine.admin?.let { command ->
@@ -99,6 +112,7 @@ public fun main(args: Array<String>) {
     services.retention.start(jobs)
     services.push.start(jobs)
     services.chat.start(jobs)
+    backups?.start(jobs)
     server.monitor.subscribe(ApplicationStopped) {
         jobs.cancel()
         db.close()

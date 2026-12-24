@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.22.0
+  version: 0.23.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,7 +15,7 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
     - Every answer below `/api/` and that of `/healthz` name the version of this contract that
-      the server serves, in the header `Kpui-Contract: 0.22.0`. An app names the one it was built
+      the server serves, in the header `Kpui-Contract: 0.23.0`. An app names the one it was built
       against in the same header, so that both can say what is wrong when they are of different
       age. A server that is older than an app lacks what the app needs (`sync.unknown_collection`,
       a 404), and the header says so before anything fails; a server without the header is older
@@ -31,6 +31,7 @@ info:
     a picture (B9). 0.10.x: keys of end-to-end encryption (B12). 0.15.x: the collections
     `address_books` and `contacts` (B13). 0.16.x: `calendars` and `calendar_items` (B14). 0.17.x: the live view.
     0.21.x: the header `Kpui-Contract`. 0.22.x: changing the password.
+    0.23.x: what a restored server lost comes back from the devices, and its own backups.
 
     Contacts are also served over CardDAV (RFC 6352) and calendars over CalDAV (RFC 4791) for
     every other app, from the same entities: `/.well-known/carddav` and `/.well-known/caldav`
@@ -1626,7 +1627,12 @@ paths:
         tombstones, other `collections` than the token was made for, or a token the server
         cannot read): the response then is the start of a full snapshot, and once it is
         complete the client drops local entities that were not in it, except changes it has
-        not pushed yet. A first sync and a snapshot contain no tombstones. A collection the
+        not pushed yet. With `restored: true` as well, the server went back to a backup and has
+        lost what came after it. The client then keeps the entities that are missing and pushes
+        them again as new ones with the same ids (one that was deleted before the backup is a
+        conflict with its tombstone, and goes), and merges the others field by field by their
+        `field_clock`, since revisions say nothing across a restore. As pending mutations carry such
+        revisions too, a client pulls before it pushes. A first sync and a snapshot contain no tombstones. A collection the
         server does not know is a 400 with `sync.unknown_collection`.
       parameters:
         - name: token
@@ -3140,6 +3146,24 @@ components:
           description: How many devices of other accounts have one open.
         home_network:
           $ref: "#/components/schemas/HomeNetworkStatus"
+        backups:
+          $ref: "#/components/schemas/BackupsStatus"
+    BackupsStatus:
+      type: object
+      description: The backups the server makes of itself once a day; missing while it makes none.
+      required: [kept, failed]
+      properties:
+        last_at:
+          allOf:
+            - $ref: "#/components/schemas/Timestamp"
+          description: When the last one was made; missing before the first.
+        kept:
+          type: integer
+          minimum: 0
+          description: How many there are.
+        failed:
+          type: boolean
+          description: Whether the last try failed since the server started. The server's log says why.
     HomeNetworkStatus:
       type: object
       description: |
@@ -3682,6 +3706,12 @@ components:
         reset:
           type: boolean
           description: The old token could not be served; this pull starts a full snapshot.
+        restored:
+          type: boolean
+          default: false
+          description: |
+            With `reset`: the token is from before the server was restored from a backup, which may
+            lack what the client once pushed.
 
     Mutation:
       type: object

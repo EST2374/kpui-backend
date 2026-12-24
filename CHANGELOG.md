@@ -5,6 +5,13 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- The server can back itself up every day (`KPUI_BACKUPS=true`; `scripts/laptop.sh` turns it on): the
+  database, the files and photos and the certificate, also before an update changes the database.
+  The live view shows when the last backup was made. `laptop.sh backup [folder]` makes one at once,
+  `laptop.sh restore` puts one back. SQLite with the file store only. Contract 0.23.0:
+  `ServerStatus.backups`.
+- After a restore a client is told so and can send again what the server lost, instead of deleting
+  it on the device: `ChangeBatch.restored`.
 - Passwords can be changed: with the present one from any signed-in device, which may sign all
   others out with it, and for a forgotten one on the server's command line with
   `admin reset-password` (`scripts/laptop.sh password <username>`), which can turn a lost

@@ -67,7 +67,10 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
    logs 14 days, backups 30 days. The first four are settings (`kpui.retention`,
    `KPUI_RETENTION_*`); they and idle uploads are enforced by a job in the server that runs at
    start and then daily (`privacy/Retention.kt`). Logs and backups are kept by the host, and
-   the deployment guide shows how to keep them to 14 and 30 days.
+   the deployment guide shows how to keep them to 14 and 30 days. The backups that a server on
+   SQLite makes of itself (`kpui.backups`, off by default, `server/Backups.kt`) are thinned out with
+   every new one and are gone after about four weeks; a server that no longer runs, or is rarely on,
+   keeps its last ones longer.
 8. **Location of data.** The deployment guide recommends hosting in the EU (or a country with
    an adequacy decision) and object storage in the same region; the hosted server (B16) runs
    at Hetzner in Germany.
@@ -110,6 +113,7 @@ account is deleted, except its Matrix name (see there).
 | OpenID Connect sign-ins (memory only) | per sign-in at the homeserver: the device session that allowed it, a code and then an access token | a minute and five minutes; gone at restart |
 | Matrix names (`chat_names`) | per account that opened the chat: its name at the homeserver, when it was given; after erasure only the name, that it is taken, and when the homeserver was done, with no link to the account | the name for good: a Matrix id must never pass to another person |
 | Live view (memory only, off by default) | the last 200 requests: what the request log below says of them, without the id, and whose they were (account and device); an admin is told the device of the own account's requests, and of all others only that another account asked | until 200 newer ones came; gone at restart |
+| The server's own backups (off by default; on with `scripts/laptop.sh`) | copies of the whole database, the files and photos and the certificate for the own network, readable by the server's user only, not encrypted; so also what was deleted or erased since | about four weeks while the server runs daily (rule 7); delete the folder to be rid of them at once |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
 
 Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads

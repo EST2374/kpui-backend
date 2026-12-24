@@ -17,6 +17,7 @@ import dev.kpui.backend.sync.SyncEngine
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.withCharset
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
 import io.ktor.server.response.header
@@ -52,7 +53,13 @@ public data class ServerStatus(
     val accounts: Int,
     val connectedDevices: List<String>,
     val connectedOthers: Int,
+    /** Null while the port for the own network is off. */
+    val homeNetwork: HomeNetworkStatus? = null,
 )
+
+/** `HomeNetworkStatus`: where the devices of the own network reach the server, and what to compare. */
+@Serializable
+public data class HomeNetworkStatus(val addresses: List<String>, val code: String)
 
 /** `RequestSummary`: one answered request as an admin sees it. */
 @Serializable
@@ -79,6 +86,7 @@ public class LiveView internal constructor(
     private val auth: Auth,
     private val sync: SyncEngine,
     private val clock: Clock,
+    private val homeNetwork: HomeNetwork? = null,
 ) {
     private class Answered(
         val at: Instant,
@@ -132,6 +140,7 @@ public class LiveView internal constructor(
                 accounts = connection.queryOne("SELECT COUNT(*) FROM accounts") { it.getInt(1) } ?: 0,
                 connectedDevices = streams.filter { it in own }.sorted(),
                 connectedOthers = streams.count { it !in own },
+                homeNetwork = homeNetwork?.let { HomeNetworkStatus(it.addresses, it.code) },
             )
         }
     }
@@ -149,10 +158,20 @@ private class AdminsOnlyConfig {
     var live: LiveView? = null
 }
 
+/** Whether the call came in through [HomeNetwork], the only port where the server itself speaks HTTPS. */
+private val ApplicationCall.fromHomeNetwork: Boolean get() = request.local.scheme == "https"
+
+// The live view shows what the whole server does and makes the first admin. The port for the
+// phones of the network is no place for that: a browser would warn of its certificate, and
+// teaching people to click such a warning away helps nobody.
+private fun notFromHomeNetwork() =
+    ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "The live view opens on the server's own computer only."))
+
 /** Lets only admins pass, and nobody while the live view is off. Goes inside `authenticated`. */
 private val AdminsOnly = createRouteScopedPlugin("KpuiAdminsOnly", ::AdminsOnlyConfig) {
     val live = pluginConfig.live
     onCall { call ->
+        if (call.fromHomeNetwork) throw notFromHomeNetwork()
         if (live == null) throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "The live view is off on this server."))
         if (!live.allows(call.principal)) {
             throw ProblemException(Problem(title = "Forbidden", status = 403, code = AuthCodes.ADMIN_REQUIRED, detail = "Only an admin of this server may watch it."))
@@ -202,6 +221,7 @@ internal fun Route.liveViewRoutes(live: LiveView?, auth: Auth, heartbeat: Durati
 private fun Route.page(path: String, file: String, type: ContentType) {
     val bytes = checkNotNull(LiveView::class.java.getResourceAsStream("/live/$file")) { "No resource live/$file" }.use { it.readBytes() }
     get(path) {
+        if (call.fromHomeNetwork) throw notFromHomeNetwork()
         // The page shows what people wrote and holds a signed-in session: nothing but its own
         // files may run in it or be told anything, and no other page may show it in a frame.
         call.response.header(

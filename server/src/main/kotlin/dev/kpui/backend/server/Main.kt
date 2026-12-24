@@ -5,7 +5,10 @@ import dev.kpui.backend.blobs.S3BlobStore
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.db.ServerState
 import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.sslConnector
 import io.ktor.server.netty.Netty
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +43,7 @@ public fun main(args: Array<String>) {
     migrateWhenReachable(db, log)
     runBlocking { ServerState.epoch(db) }
     val blobStore = config.s3?.let { S3BlobStore(it) } ?: FileBlobStore(config.dataDir.resolve("blobs"))
+    val homeNetwork = config.homeNetworkPort?.let { HomeNetwork.open(it, config.dataDir.resolve("home-network.p12")) }
     val services = Services(
         db,
         trustForwardedHeaders = config.trustForwardedHeaders,
@@ -54,6 +58,7 @@ public fun main(args: Array<String>) {
         feedbackConfig = config.feedback,
         chatConfig = config.chat,
         liveView = config.liveView,
+        homeNetwork = homeNetwork,
     )
 
     commandLine.admin?.let { command ->
@@ -75,9 +80,13 @@ public fun main(args: Array<String>) {
         }
     }
 
-    val server = embeddedServer(Netty, port = config.port, host = config.host) {
-        kpuiModule(services)
+    homeNetwork?.let { home ->
+        // For the start script and people alike; neither the addresses nor the code are a secret.
+        println("In your own network: ${home.addresses.joinToString(" or ").ifEmpty { "no network now, port ${home.port}" }}")
+        println("The apps ask you to compare this code: ${home.code}")
     }
+
+    val server = httpServer(services, config.host, config.port, homeNetwork)
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     services.retention.start(jobs)
     services.push.start(jobs)
@@ -95,6 +104,24 @@ public fun main(args: Array<String>) {
         .log("kpui-backend starting")
     server.start(wait = true)
 }
+
+/** The HTTP server on [host] and [port], and with [homeNetwork] on its port too, encrypted; not started yet. */
+internal fun httpServer(services: Services, host: String, port: Int, homeNetwork: HomeNetwork?): EmbeddedServer<*, *> =
+    embeddedServer(
+        Netty,
+        configure = {
+            connector {
+                this.host = host
+                this.port = port
+            }
+            homeNetwork?.let { home ->
+                val password = HomeNetwork.PASSWORD.toCharArray()
+                sslConnector(home.identity, HomeNetwork.ALIAS, { password }, { password }) { this.port = home.port }
+            }
+        },
+    ) {
+        kpuiModule(services)
+    }
 
 /**
  * Migrates the schema, waiting up to a minute for the database: under Compose, PostgreSQL may

@@ -360,6 +360,17 @@ async function loadStatus(signal) {
   $("memory").textContent = size(status.memory_bytes);
   showUptime();
   showDevices();
+  showHome();
+}
+
+/** Where a phone in the same network finds the server, and the code that its app will ask about. */
+function showHome() {
+  const home = status.home_network;
+  $("home").hidden = !home;
+  $("home-off").hidden = Boolean(home);
+  if (!home) return;
+  $("home-addresses").textContent = home.addresses.join(" or ") || "This computer is in no network now.";
+  $("home-code").textContent = home.code;
 }
 
 function showUptime() {

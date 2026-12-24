@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # kpui-backend on the computer in front of you, for trying the apps against a server of your own
 # and watching what happens (docs/DEPLOYMENT.md, "On a laptop"). It answers this computer only,
-# and a phone on a USB cable. No Docker, no domain, no root; needs Linux with systemd and Java 21.
+# a phone on a USB cable, and with `wifi on` the devices of the network. No Docker, no domain, no root; needs Linux with systemd and Java 21.
 #
 #   scripts/laptop.sh install     build it, install it for this user with a menu entry "kpui Server"
 #   ... start [--open]            start it, let attached phones reach it; --open shows the live view
 #   ... phone                     let phones attached since then reach it
+#   ... wifi on|off               let phones in the same network reach it, encrypted, or no longer
 #   ... status | logs             how it is, and what it writes
 #   ... stop                      stop it; what is stored stays
 #   ... uninstall                 remove the program and the menu entry; what is stored stays
@@ -29,11 +30,14 @@ fail() {
   exit 1
 }
 
-port() {
+# The number that the settings give $1, or $2.
+number() {
   local set=""
-  [[ -f "$settings" ]] && set="$(sed -n 's/^KPUI_HTTP_PORT=\([0-9]\{1,5\}\)[[:space:]]*$/\1/p' "$settings" | tail -n 1)"
-  printf '%s' "${set:-8080}"
+  [[ -f "$settings" ]] && set="$(sed -n "s/^$1=\([0-9]\{1,5\}\)[[:space:]]*$/\1/p" "$settings" | tail -n 1)"
+  printf '%s' "${set:-$2}"
 }
+
+port() { number KPUI_HTTP_PORT 8080; }
 
 is_running() { systemctl --user --quiet is-active "$unit"; }
 
@@ -95,6 +99,38 @@ address() {
   printf '%s' "${setup:-http://localhost:$(port)/live}"
 }
 
+# What the server printed about the port for the network, in this run.
+home_network() {
+  journalctl --user --quiet --output cat "_SYSTEMD_INVOCATION_ID=$(systemctl --user show --property InvocationID --value "$unit")" |
+    grep -E '^(In your own network|The apps ask you to compare this code): ' || true
+}
+
+# Turns the port for the network on or off, for this run and the next ones.
+wifi() {
+  [[ -f "$unit_file" ]] || fail "Not installed yet: scripts/laptop.sh install"
+  local wanted
+  case "${1:-}" in
+    on) wanted="$(number KPUI_HOME_NETWORK_PORT 0)"; [[ "$wanted" != 0 ]] || wanted=8443 ;;
+    off) wanted=0 ;;
+    *) fail "Say on or off: $home/laptop.sh wifi on" ;;
+  esac
+  if [[ "$(number KPUI_HOME_NETWORK_PORT 0)" != "$wanted" ]]; then
+    if [[ "$wanted" != 0 ]] && (exec 3<>"/dev/tcp/127.0.0.1/$wanted") 2>/dev/null; then
+      fail "Another program uses port $wanted. Set KPUI_HOME_NETWORK_PORT to a free one in $settings."
+    fi
+    touch "$settings"
+    sed -i '/^KPUI_HOME_NETWORK_PORT=/d' "$settings"
+    if [[ "$wanted" != 0 ]]; then printf '%s\n' "KPUI_HOME_NETWORK_PORT=$wanted" >>"$settings"; fi
+    if is_running; then systemctl --user restart "$unit"; fi
+  fi
+  if [[ "$wanted" == 0 ]]; then
+    say "Phones reach the server over a USB cable only."
+    return
+  fi
+  start_server --no-phone "${@:2}"
+  say "A firewall on this computer has to let port $wanted in. In a network of strangers, turn this off again: laptop.sh wifi off"
+}
+
 install_server() {
   local repo java
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -153,11 +189,19 @@ Exec="$home/laptop.sh" start --open
 Icon=$home/icon.svg
 Terminal=false
 Categories=Network;
-Actions=phone;stop;
+Actions=phone;wifi;wifi-off;stop;
 
 [Desktop Action phone]
 Name=Connect the attached phone
 Exec="$home/laptop.sh" phone
+
+[Desktop Action wifi]
+Name=Allow phones over Wi-Fi
+Exec="$home/laptop.sh" wifi on --open
+
+[Desktop Action wifi-off]
+Name=No longer over Wi-Fi
+Exec="$home/laptop.sh" wifi off
 
 [Desktop Action stop]
 Name=Stop the server
@@ -191,6 +235,7 @@ start_server() {
     sleep 0.5
   done
   say "The server runs at http://localhost:$(port)"
+  home_network
   if ((phone)); then reach_phones; fi
   if ((open)); then
     xdg-open "$(address)" >/dev/null 2>&1 || say "Open $(address) in a browser."
@@ -203,6 +248,7 @@ case "${1:-}" in
   install) install_server ;;
   start) start_server "${@:2}" ;;
   phone) reach_phones ;;
+  wifi) wifi "${@:2}" ;;
   stop)
     leave_phones
     systemctl --user stop "$unit"

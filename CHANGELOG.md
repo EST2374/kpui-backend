@@ -5,6 +5,12 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- A port for the devices of the own network, without a domain or a proxy: with
+  `kpui.home-network.port` (`KPUI_HOME_NETWORK_PORT`; off by default) the server also speaks HTTPS
+  there, with a certificate it makes itself and keeps. It has a short code, printed at the start
+  and shown in the live view, which the apps ask the user to compare. The live view itself does
+  not open there. `scripts/laptop.sh wifi on|off` and two entries of the menu switch it. No new
+  dependency. Contract 0.19.0: `ServerStatus.home_network`.
 - Usernames may be typed with capital letters when an account is made, by the API, the live view
   and the command line; they are kept in small letters, as signing in already took them. The live
   view's form says in plain words what to change about a username or a password, before it asks

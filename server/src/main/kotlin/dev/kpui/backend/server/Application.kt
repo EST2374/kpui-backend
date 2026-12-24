@@ -110,6 +110,8 @@ public class Services(
     homeserver: Homeserver? = null,
     /** Whether an admin may watch the server at `/live`. */
     liveView: Boolean = false,
+    /** The port for the own network, for the live view to show; null while it is off. */
+    homeNetwork: HomeNetwork? = null,
 ) {
     /** Accounts, device sessions, invites and passkeys. */
     public val auth: Auth = Auth(db, clock, passwords, AuthConfig(passkeys = passkeys))
@@ -145,7 +147,7 @@ public class Services(
     public val feedback: Feedback = Feedback(db, clock, feedbackConfig, issueTracker)
 
     /** What an admin sees of the running server, or null while the operator has it off. */
-    public val live: LiveView? = if (liveView) LiveView(db, auth, sync, clock) else null
+    public val live: LiveView? = if (liveView) LiveView(db, auth, sync, clock, homeNetwork) else null
 
     /** Export and erasure of accounts. */
     public val privacy: Privacy = Privacy(db, auth, sync, clock, blobs, spaces, listOf(push, keys, oidc, chat, dav, feedback))

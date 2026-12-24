@@ -404,11 +404,33 @@ terminal: `~/.local/share/kpui-backend/laptop.sh start --open`, `stop`, `status`
 also after `uninstall`. The server does not start with the computer unless you say so
 (`systemctl --user enable kpui-backend`).
 
-The server answers only the computer itself, over plain HTTP. A phone reaches it over a USB cable
+The server answers only the computer itself, over plain HTTP, until you say otherwise. A phone reaches it over a USB cable
 with USB debugging on: `start` (or "Connect the attached phone" in the entry's menu) has `adb` lead
 the phone's `localhost:8080` to it. In the app's Sync page enter that address and the account you
-made in the live view. Without the cable the app keeps working and syncs the next time. Over Wi-Fi
-or from outside, the apps insist on HTTPS, which is what the rest of this guide sets up.
+made in the live view. Without the cable the app keeps working and syncs the next time.
+
+### Over Wi-Fi
+
+```sh
+~/.local/share/kpui-backend/laptop.sh wifi on
+```
+
+(or "Allow phones over Wi-Fi" in the entry's menu) opens a second port, 8443, to the network the
+computer is in. It speaks HTTPS with a certificate that the server made itself. The live view then
+shows under "Connect a phone" the address to enter in the app and a code. The app shows the code of
+the server it reached: go on only if both are the same, as this is what tells your server from
+another machine that answers in its place. The app asks once and then trusts this server alone.
+
+- A firewall on the computer has to let the port in, for example
+  `sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp`.
+- The port is open in every network the computer joins, to everyone in it. They need a password to
+  get anywhere, but in a network of strangers turn it off: `laptop.sh wifi off`.
+- When the router gives the computer another address, sign in again with the new one. Routers can
+  keep a computer's address the same; look for "DHCP reservation" in its settings.
+- The certificate is `home-network.p12` in the data directory. If it is lost, the server makes
+  another one with another code, and the apps ask again.
+
+From outside your network the apps need a domain, which is what the rest of this guide sets up.
 
 It is no place for the only copy of anything: back it up with
 `KPUI_DATA_DIR=~/.local/share/kpui-backend/data ~/.local/share/kpui-backend/app/bin/kpui-backend admin backup <file>`,

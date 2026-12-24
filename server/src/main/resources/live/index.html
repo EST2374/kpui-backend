@@ -66,7 +66,7 @@
         <p id="items-more" class="dim" hidden></p>
         <div id="empty" class="empty" hidden>
           <p><strong>Nothing here yet.</strong></p>
-          <p>On the phone, open Notes, then Sync, and sign in with the server address <code class="address"></code> and the account you use here. Every note then shows up on this page as it arrives.</p>
+          <p>On the phone, open Notes, then Sync, and sign in with the account you use here; "Connect a phone" on this page has the server address to enter. Every note then shows up on this page as it arrives.</p>
         </div>
       </section>
 
@@ -76,7 +76,16 @@
           <ul id="devices" class="devices"></ul>
           <details>
             <summary>Connect a phone</summary>
-            <p>Plug it in by USB with USB debugging on; the start script (<code>scripts/laptop.sh</code>) then makes the phone's <code class="address"></code> lead to this server. In the app choose Sync and enter that address, your username and your password.</p>
+            <div id="home" hidden>
+              <h3>Over Wi-Fi</h3>
+              <p>With the phone in the same network, choose Sync in the app and enter this address, your username and your password:</p>
+              <p id="home-addresses" class="copy"></p>
+              <p>The app then shows a code. Go on only if it is this one:</p>
+              <p id="home-code" class="copy code"></p>
+            </div>
+            <p id="home-off">Over Wi-Fi: turn it on in the menu of "kpui Server" ("Allow phones over Wi-Fi") or with <code>laptop.sh wifi on</code>; the address then stands here.</p>
+            <h3>Over a USB cable</h3>
+            <p>Plug it in with USB debugging on; the start script then makes the phone's <code class="address"></code> lead to this server. Enter that address in the app.</p>
           </details>
         </section>
 

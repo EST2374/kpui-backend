@@ -8,7 +8,9 @@ import dev.kpui.backend.testing.Contract
 import dev.kpui.backend.testing.TestClock
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -135,6 +137,49 @@ class BackupsTest {
             dir.writeText("")
             assertFailsWith<Exception> { backups.make() }
             assertEquals(BackupsStatus(null, 0, true), status().backups)
+        }
+    }
+
+    @Test
+    fun anAdminAsksForOne() = backupsTest { services, backups ->
+        testApplication {
+            application { kpuiModule(services) }
+            services.auth.createAccount("alice", "Alice", "alice-password", "admin")
+            services.auth.createAccount("bob", "Bob", "bob-password", "member")
+            val alice = services.auth.login("alice", "alice-password", DeviceInfo("Laptop", "linux"))
+            val bob = services.auth.login("bob", "bob-password", DeviceInfo("Phone", "android"))
+            suspend fun ask(token: String) = client.post("/api/v1/server/backups") { bearerAuth(token) }
+
+            assertEquals(HttpStatusCode.Forbidden, ask(bob.accessToken).status)
+            assertFalse(dir.exists())
+            val made = ask(alice.accessToken)
+            assertEquals(HttpStatusCode.Created, made.status)
+            val text = made.bodyAsText()
+            assertEquals(emptyList(), Contract.problemsWithSchema("BackupsStatus", text))
+            assertEquals(BackupsStatus("2026-01-15T10:00:00Z", 1, false), KpuiJson.decodeFromString(BackupsStatus.serializer(), text))
+            assertEquals(listOf("2026-01-15T100000Z"), names())
+            assertFalse(backups.isDue(), "it counts as the day's backup")
+
+            // The disk is gone: a file stands where the folder was.
+            dir.toFile().deleteRecursively()
+            dir.writeText("")
+            val failed = ask(alice.accessToken)
+            assertEquals(HttpStatusCode.InternalServerError, failed.status)
+            assertTrue(ServerCodes.BACKUP_FAILED in failed.bodyAsText())
+            assertTrue(backups.status().failed)
+        }
+    }
+
+    @Test
+    fun aServerThatMakesNoneSaysSo() = runBlocking {
+        open(data.resolve("kpui.db")).use { db ->
+            val services = Services(db, clock, Passwords.forTests(), liveView = true)
+            testApplication {
+                application { kpuiModule(services) }
+                services.auth.createAccount("alice", "Alice", "alice-password", "admin")
+                val alice = services.auth.login("alice", "alice-password", DeviceInfo("Laptop", "linux"))
+                assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/server/backups") { bearerAuth(alice.accessToken) }.status)
+            }
         }
     }
 

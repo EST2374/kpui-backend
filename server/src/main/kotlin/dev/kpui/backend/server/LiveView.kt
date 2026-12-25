@@ -16,6 +16,7 @@ import dev.kpui.backend.db.queryOne
 import dev.kpui.backend.sync.SyncEngine
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createRouteScopedPlugin
@@ -25,9 +26,12 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.sse.sse
 import io.ktor.sse.ServerSentEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,10 +40,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import kotlin.io.path.name
 import kotlin.math.roundToLong
 import kotlin.time.Duration
 
@@ -58,6 +65,12 @@ public data class ServerStatus(
     /** Null while the server makes no backups of itself. */
     val backups: BackupsStatus? = null,
 )
+
+/** The problem codes of the server's own state (the contract's `Problem.code`). */
+public object ServerCodes {
+    /** A backup asked for could not be made; the server's log says why. */
+    public const val BACKUP_FAILED: String = "server.backup_failed"
+}
 
 /** `HomeNetworkStatus`: where the devices of the own network reach the server, and what to compare. */
 @Serializable
@@ -100,6 +113,7 @@ public class LiveView internal constructor(
         val by: Principal?,
     )
 
+    private val log = LoggerFactory.getLogger(LiveView::class.java)
     private val started: Instant = clock.instant()
 
     // A reader too slow for the traffic loses the oldest requests; the server never waits for one.
@@ -150,6 +164,28 @@ public class LiveView internal constructor(
         }
     }
 
+    /**
+     * Backs the server up now and answers with how its backups stand. Once begun it goes on to its
+     * end, also when whoever asked leaves meanwhile.
+     */
+    internal suspend fun backUp(): BackupsStatus {
+        val backups = backups
+            ?: throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "This server makes no backups of itself."))
+        return withContext(NonCancellable) {
+            try {
+                log.atInfo().addKeyValue("backup", backups.make().name).log("backup")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error("Backing up failed", e)
+                throw ProblemException(
+                    Problem(title = "Not backed up", status = 500, code = ServerCodes.BACKUP_FAILED, detail = "The backup could not be made. The server's log says why; often the disk is full."),
+                )
+            }
+            backups.status()
+        }
+    }
+
     /** Whether [principal] is an admin's. */
     internal suspend fun allows(principal: Principal): Boolean = auth.account(principal).role == Roles.ADMIN
 
@@ -194,6 +230,7 @@ internal fun Route.liveViewRoutes(live: LiveView?, auth: Auth, heartbeat: Durati
         route("/api/v1/server") {
             install(AdminsOnly) { this.live = live }
             get("/status") { call.respond(live!!.status(call.principal)) }
+            post("/backups") { call.respond(HttpStatusCode.Created, live!!.backUp()) }
             sse("/requests") {
                 val principal = call.principal
                 val ticks = flow<RequestSummary?> {

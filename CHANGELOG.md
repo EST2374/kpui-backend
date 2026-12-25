@@ -5,6 +5,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- "Back up now" in the live view backs the server up at once, for example before an update or before
+  tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
+  `server.backup_failed`.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
 - One invite makes one account also when two people use it in the same moment (PostgreSQL only).

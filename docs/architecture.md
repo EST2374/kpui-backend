@@ -618,7 +618,7 @@ mail.
   are `deploy/backup.sh` and `deploy/restore.sh`, and the smoke test runs both.
 - A server that nobody administers backs itself up (`server/Backups.kt`, `kpui.backups`): a folder a
   day with the database, hard links to the blobs, and the home network's certificate, also before
-  a migration of the schema. `scripts/laptop.sh restore` puts one back.
+  a migration of the schema and when an admin asks for one (`makeBackup`). `scripts/laptop.sh restore` puts one back.
 - Retention: a job in the server (`privacy/Retention.kt`) runs at start and then daily and
   removes tombstones, remembered mutation results, and ended sessions and invites past their
   periods (`kpui.retention`).

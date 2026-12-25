@@ -81,8 +81,9 @@ public object FeedbackCodes {
  *
  * The route is open to anyone, and what comes in is published under the project's name, so
  * the service is narrow: a few reports an hour per client address and a ceiling for everyone
- * together, fields and lengths checked, and nobody mentioned (`@name` in a report notifies
- * nobody). The sender's address is counted in memory for the hour and never stored or logged.
+ * together, fields and lengths checked, and nobody mentioned and nothing referred to (`@name`
+ * in a report notifies nobody, `owner/name#1` leaves no trace in that issue). The sender's
+ * address is counted in memory for the hour and never stored or logged.
  * An address the sender left to be answered at stays out of the public issue; it is kept
  * beside the issue's number for the operator and deleted after [FeedbackConfig.contactRetention].
  */
@@ -206,8 +207,8 @@ public class Feedback(
 
         /** `[App] Wish: first line`, as the apps' mail and their GitHub link write it. */
         internal fun title(app: String, label: String, text: String): String {
-            val first = quiet(text.lineSequence().first().trim())
-            return "[${quiet(app)}] $label: " + if (first.length > TITLE_TEXT) first.take(TITLE_TEXT - 1).trimEnd() + "…" else first
+            val first = text.lineSequence().first().trim()
+            return "[${quiet(app)}] $label: " + quiet(if (first.length > TITLE_TEXT) first.take(TITLE_TEXT - 1).trimEnd() + "…" else first)
         }
 
         /** The text, then what the sender chose to add about the app. */
@@ -221,10 +222,34 @@ public class Feedback(
         }
 
         /**
-         * [text] so that it mentions nobody: GitHub notifies `@name` and `@org/team`, and what an
-         * anonymous sender writes must not ping people under the project's name. A zero-width
-         * space after the `@` keeps the text readable and breaks the mention.
+         * [text] so that it mentions nobody and refers to nothing. GitHub notifies `@name` and
+         * `@org/team`, and writes "mentioned this issue" under every issue, pull request and
+         * commit a text refers to, in any repository; what an anonymous sender writes must do
+         * neither under the project's name.
+         *
+         * The text stays readable: a zero-width space breaks what GitHub would recognize
+         * ([RECOGNIZED]), and an address on github.com goes through `redirect.github.com`,
+         * GitHub's own way to link without leaving a reference.
          */
-        internal fun quiet(text: String): String = text.replace("@", "@\u200B")
+        internal fun quiet(text: String): String =
+            text.replace(GITHUB_HOST, "redirect.github.com").replace(RECOGNIZED) { it.value + "\u200B" }
+
+        /**
+         * `github.com` and `www.github.com`, but no other host that ends or begins like it. An
+         * underscore beside it is Markdown's emphasis, not a part of the host, and Markdown drops
+         * a backslash before a dot.
+         */
+        private val GITHUB_HOST = Regex("""(?<![a-z0-9.-])(?:www\\?\.)?github\\?\.com(?![a-z0-9-])""", RegexOption.IGNORE_CASE)
+
+        /**
+         * What a zero-width space goes behind: `@name`; the `#` of `#1` and `owner/name#1`; `GH-1`;
+         * and what could hide one of these or an address from the lines above, since GitHub reads
+         * the text as Markdown: entities (`&num;`), HTML tags, the targets of Markdown links, and
+         * hosts with escaped or non-ASCII characters.
+         */
+        private val RECOGNIZED = Regex(
+            """@|#(?=[0-9])|GH-(?=[0-9])|&(?=#?[a-z0-9]+;)|<(?=[a-z/!?])|](?=[(\[:])|https?:(?=//[^/\s]*[%\u0080-\uFFFF])""",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }

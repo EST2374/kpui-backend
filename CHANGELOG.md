@@ -5,6 +5,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
+  400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
+  stack trace in the log, also for a caller who is not signed in.
 - "Back up now" in the live view backs the server up at once, for example before an update or before
   tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
   `server.backup_failed`.

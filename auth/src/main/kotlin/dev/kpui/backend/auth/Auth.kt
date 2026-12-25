@@ -159,7 +159,8 @@ public class Auth(
             // Again inside the transaction: another request may have used the invite meanwhile.
             val role = findInvite(connection, inviteHash) ?: throw inviteInvalid()
             if (findAccount(connection, username) != null) throw usernameTaken()
-            connection.update("UPDATE invites SET used_at = ? WHERE token_hash = ?", now(), inviteHash)
+            // On PostgreSQL two transactions can both have found it, or it is being withdrawn: the row decides.
+            if (connection.update("UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL", now(), inviteHash) == 0) throw inviteInvalid()
             val account = insertAccount(connection, username, request.displayName, hash, role)
             createSession(connection, account, request.device)
         }
@@ -590,17 +591,57 @@ public class Auth(
     public suspend fun createInvite(role: String = Roles.MEMBER, createdBy: UUID? = null): String {
         require(role in Roles.ALL) { "Unknown role: $role" }
         val token = Tokens.next()
-        db.write { insertInvite(it, token, "invite", role, createdBy, config.inviteTtl) }
+        db.write { insertInvite(it, token, INVITE, role, createdBy, config.inviteTtl) }
         return token
     }
 
     /** An invite for one member's account, made by [principal], who must be an admin. */
     public suspend fun invite(principal: Principal): InviteView {
+        requireAdmin(principal)
+        val expires = clock.instant() + config.inviteTtl
+        val token = createInvite(Roles.MEMBER, principal.accountId)
+        return InviteView(inviteId(Tokens.hash(token)).toString(), token, expires.toString())
+    }
+
+    /** The invites nobody used yet, whoever made them, oldest first; for an admin. */
+    public suspend fun openInvites(principal: Principal): InviteList {
+        requireAdmin(principal)
+        return InviteList(
+            db.read { connection ->
+                connection.queryList(
+                    "SELECT i.token_hash, i.role, i.created_at, i.expires_at, a.username FROM invites i LEFT JOIN accounts a ON a.id = i.created_by " +
+                        "WHERE i.purpose = ? AND i.used_at IS NULL AND i.expires_at > ? ORDER BY i.created_at, i.token_hash",
+                    INVITE, now(),
+                ) { row ->
+                    OpenInvite(
+                        id = inviteId(row.getString("token_hash")).toString(),
+                        role = row.getString("role"),
+                        createdAt = Instant.ofEpochMilli(row.getLong("created_at")).toString(),
+                        expiresAt = Instant.ofEpochMilli(row.getLong("expires_at")).toString(),
+                        createdBy = row.getString("username"),
+                    )
+                }
+            },
+        )
+    }
+
+    /** Withdraws the open invite [id], so that it makes no account any more; for an admin. */
+    public suspend fun withdrawInvite(principal: Principal, id: UUID) {
+        requireAdmin(principal)
+        db.write { connection ->
+            val hash = connection.queryList("SELECT token_hash FROM invites WHERE purpose = ? AND used_at IS NULL AND expires_at > ?", INVITE, now()) { it.getString(1) }
+                .firstOrNull { inviteId(it) == id }
+            // Once more unused: somebody may be making an account with it right now.
+            if (hash == null || connection.update("DELETE FROM invites WHERE token_hash = ? AND used_at IS NULL", hash) == 0) {
+                throw ProblemException(Problem(title = "Not found", status = 404, code = ProblemCodes.NOT_FOUND, detail = "No such open invite."))
+            }
+        }
+    }
+
+    private suspend fun requireAdmin(principal: Principal) {
         if (account(principal).role != Roles.ADMIN) {
             throw ProblemException(Problem(title = "Forbidden", status = 403, code = AuthCodes.ADMIN_REQUIRED, detail = "Only an admin of this server may invite."))
         }
-        val expires = clock.instant() + config.inviteTtl
-        return InviteView(createInvite(Roles.MEMBER, principal.accountId), expires.toString())
     }
 
     /**
@@ -898,6 +939,16 @@ public class Auth(
             AuthCodes.TOKEN_EXPIRED -> "The refresh token expired. Sign in again."
             else -> "The refresh token is not valid. Sign in again."
         }
+
+        /** The purpose of an invite; the setup token's is `setup`. */
+        private const val INVITE = "invite"
+
+        /**
+         * What an invite is called in the API. Its row has only the token's hash, 256 random bits
+         * that need not be told whole: half of them name it, and lead to neither token nor hash.
+         */
+        private fun inviteId(tokenHash: String): UUID =
+            UUID(tokenHash.substring(0, 16).toULong(16).toLong(), tokenHash.substring(16, 32).toULong(16).toLong())
 
         private fun inviteInvalid() = ProblemException(
             Problem(title = "Invalid invite", status = 403, code = AuthCodes.INVITE_INVALID, detail = "The invite is unknown, used or expired."),

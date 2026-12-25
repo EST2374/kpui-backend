@@ -4,9 +4,11 @@ import dev.kpui.backend.auth.AccountView
 import dev.kpui.backend.auth.AuthCodes
 import dev.kpui.backend.auth.DevicePage
 import dev.kpui.backend.auth.DeviceView
+import dev.kpui.backend.auth.InviteList
 import dev.kpui.backend.auth.InviteView
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
+import dev.kpui.backend.auth.Tokens
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
 import io.ktor.client.call.body
@@ -23,6 +25,10 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -111,6 +117,59 @@ class AuthTest {
         val late = ask(admin.accessToken).body<InviteView>()
         clock.advance(Duration.ofDays(7))
         assertEquals(AuthCodes.INVITE_INVALID, post("/api/v1/auth/register", body(late.token, "carol")).problem().code)
+    }
+
+    @Test
+    fun anAdminSeesAndWithdrawsOpenInvites() = serverTest {
+        val admin = signIn("alice", role = Roles.ADMIN)
+        suspend fun list(token: String = admin.accessToken) = client.get("/api/v1/invites") { bearerAuth(token) }
+        suspend fun open() = list().body<InviteList>().items
+        suspend fun withdraw(id: String, token: String = admin.accessToken) = client.delete("/api/v1/invites/$id") { bearerAuth(token) }
+        fun body(token: String, name: String) =
+            """{"invite_token":"$token","username":"$name","display_name":"Bob","password":"long-enough-password","device":{"name":"Phone","platform":"android"}}"""
+        assertEquals(emptyList(), open())
+
+        val first = client.post("/api/v1/invites") { bearerAuth(admin.accessToken) }.body<InviteView>()
+        clock.advance(Duration.ofMinutes(1))
+        val fromTheCommandLine = services.auth.createInvite(Roles.ADMIN)
+        val listed = open()
+        assertEquals(listOf(first.id to "alice", listed[1].id to null), listed.map { it.id to it.createdBy })
+        assertEquals(listOf(Roles.MEMBER, Roles.ADMIN), listed.map { it.role })
+        assertEquals(first.expiresAt, listed[0].expiresAt)
+        val text = list().bodyAsText()
+        for (token in listOf(first.token, fromTheCommandLine)) assertFalse(token in text || Tokens.hash(token) in text, "the list tells no secret")
+
+        assertEquals(HttpStatusCode.NoContent, withdraw(first.id).status)
+        assertEquals(HttpStatusCode.NotFound, withdraw(first.id).status)
+        assertEquals(HttpStatusCode.NotFound, withdraw("nonsense").status)
+        assertEquals(AuthCodes.INVITE_INVALID, post("/api/v1/auth/register", body(first.token, "bob")).problem().code)
+
+        val used = client.post("/api/v1/invites") { bearerAuth(admin.accessToken) }.body<InviteView>()
+        val bob = post("/api/v1/auth/register", body(used.token, "bob")).body<SessionView>()
+        assertEquals(listOf(listed[1]), open(), "a used one is gone")
+        assertEquals(HttpStatusCode.NotFound, withdraw(used.id).status)
+        assertEquals(AuthCodes.ADMIN_REQUIRED, list(bob.accessToken).problem().code)
+        assertEquals(AuthCodes.ADMIN_REQUIRED, withdraw(listed[1].id, bob.accessToken).problem().code)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/invites").status)
+
+        clock.advance(Duration.ofDays(7))
+        assertEquals(emptyList(), list(signIn("alice").accessToken).body<InviteList>().items, "nor does an expired one show")
+    }
+
+    @Test
+    fun oneInviteMakesOneAccountHoweverManyAskAtOnce() = serverTest {
+        val invite = services.auth.createInvite()
+        val answers = coroutineScope {
+            List(4) { n ->
+                async(Dispatchers.IO) {
+                    post(
+                        "/api/v1/auth/register",
+                        """{"invite_token":"$invite","username":"bob$n","display_name":"Bob","password":"long-enough-password","device":{"name":"Phone","platform":"android"}}""",
+                    ).status
+                }
+            }.awaitAll()
+        }
+        assertEquals(1, answers.count { it == HttpStatusCode.Created }, "$answers")
     }
 
     private suspend fun ServerTest.changePassword(session: SessionView, old: String, new: String, more: String = "") =

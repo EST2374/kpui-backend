@@ -213,9 +213,11 @@ class LiveViewTest {
     @Test
     fun thePageUsesRoutesOfTheContract() = liveTest {
         val script = plainClient.get("/live/live.js").bodyAsText()
-        val paths = """["`](/api/v1/[a-z/]+)""".toRegex().findAll(script).map { it.groupValues[1] }.toSet()
+        // An id in a path is `${...}` there and `{...}` in the contract.
+        val ids = """\$?\{[^}]*\}""".toRegex()
+        val paths = """["`](/api/v1/(?:[a-z/]|(?<=/)\$\{[^}]*\})+)""".toRegex().findAll(script).map { it.groupValues[1].replace(ids, "{}") }.toSet()
         assertTrue(paths.size > 5, paths.toString())
-        assertEquals(emptyList(), paths.filter { path -> Contract.operations.none { it.path == path } })
+        assertEquals(emptyList(), paths.filter { path -> Contract.operations.none { it.path.replace(ids, "{}") == path } })
         val named = """"([A-Z]+) (/[^"]+)":""".toRegex().findAll(script).map { it.groupValues[1] to it.groupValues[2] }.toList()
         assertEquals(emptyList(), named.filter { (method, path) -> Contract.operations.none { it.method == method && it.path == path } })
     }

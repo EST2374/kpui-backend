@@ -5,6 +5,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
+  view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
+- One invite makes one account also when two people use it in the same moment (PostgreSQL only).
 - An app that goes away while it listens or downloads is no error in the log any more; its request
   is logged like every other one.
 - The server can back itself up every day (`KPUI_BACKUPS=true`; `scripts/laptop.sh` turns it on): the

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kpui-backend API
-  version: 0.23.0
+  version: 0.24.0
   summary: The self-hosted server behind the kpui apps.
   description: |
     The contract between kpui-backend and its clients. It is the only source of the API: the
@@ -15,7 +15,7 @@ info:
     - Within `/api/v1` changes are additive only. Clients must ignore unknown fields and
       tolerate unknown values of enums marked as extensible.
     - Every answer below `/api/` and that of `/healthz` name the version of this contract that
-      the server serves, in the header `Kpui-Contract: 0.23.0`. An app names the one it was built
+      the server serves, in the header `Kpui-Contract: 0.24.0`. An app names the one it was built
       against in the same header, so that both can say what is wrong when they are of different
       age. A server that is older than an app lacks what the app needs (`sync.unknown_collection`,
       a 404), and the header says so before anything fails; a server without the header is older
@@ -581,6 +581,26 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/invites:
+    get:
+      operationId: listInvites
+      tags: [auth]
+      summary: The invites nobody used yet, without tokens; admins only.
+      description: |
+        Those of every admin and of the server's command line, oldest first; expired ones are left
+        out. Other accounts than an admin's get a 403 with `auth.admin_required`.
+      responses:
+        "200":
+          description: The open invites.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
     post:
       operationId: createInvite
       tags: [auth]
@@ -599,6 +619,30 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "426":
+          $ref: "#/components/responses/ClientOutdated"
+  /api/v1/invites/{invite_id}:
+    parameters:
+      - name: invite_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: withdrawInvite
+      tags: [auth]
+      summary: Withdraw an open invite, so that it makes no account; admins only.
+      description: A 404 says that it is not open any more. Somebody may have used it.
+      responses:
+        "204":
+          description: Withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "426":
           $ref: "#/components/responses/ClientOutdated"
   /api/v1/auth/refresh:
@@ -3013,13 +3057,43 @@ components:
             code (dashes and spaces are ignored).
     Invite:
       type: object
-      required: [token, expires_at]
+      required: [id, token, expires_at]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: Names it in `listInvites` and `withdrawInvite`; servers before contract 0.24.0 leave it out.
         token:
           type: string
           description: Only its hash is stored, so it is shown once.
         expires_at:
           $ref: "#/components/schemas/Timestamp"
+    OpenInvite:
+      type: object
+      required: [id, role, created_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [admin, member]
+          description: What the new account will be; invites from an app make members.
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        expires_at:
+          $ref: "#/components/schemas/Timestamp"
+        created_by:
+          type: string
+          description: The username of the admin who made it; missing for one of the command line.
+    InviteList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpenInvite"
     RegisterRequest:
       type: object
       required: [invite_token, username, display_name, password, device]

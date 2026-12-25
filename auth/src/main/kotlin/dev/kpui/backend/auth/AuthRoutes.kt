@@ -314,6 +314,13 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             post("/invites") {
                 call.respond(HttpStatusCode.Created, auth.invite(call.principal))
             }
+            get("/invites") {
+                call.respond(auth.openInvites(call.principal))
+            }
+            delete("/invites/{invite_id}") {
+                auth.withdrawInvite(call.principal, call.pathId("invite_id", "No such open invite."))
+                call.respond(HttpStatusCode.NoContent)
+            }
             get("/tokens") {
                 call.respond(auth.apiTokens(call.principal))
             }

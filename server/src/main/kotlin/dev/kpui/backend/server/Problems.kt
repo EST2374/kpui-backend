@@ -12,6 +12,7 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respondText
+import io.ktor.util.cio.ChannelIOException
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("dev.kpui.backend.server.Problems")
@@ -55,6 +56,9 @@ internal fun Application.installProblems() {
                 ),
             )
         }
+        // The client went away: an app was closed with its event stream open, a download was left.
+        // Nobody is there to answer, and nothing failed here.
+        exception<ChannelIOException> { _, e -> log.debug("The client went away", e) }
         exception<Throwable> { call, e ->
             log.error("Unhandled failure", e)
             call.respondProblem(

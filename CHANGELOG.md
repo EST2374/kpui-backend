@@ -5,6 +5,8 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- An app that goes away while it listens or downloads is no error in the log any more; its request
+  is logged like every other one.
 - The server can back itself up every day (`KPUI_BACKUPS=true`; `scripts/laptop.sh` turns it on): the
   database, the files and photos and the certificate, also before an update changes the database.
   The live view shows when the last backup was made. `laptop.sh backup [folder]` makes one at once,

@@ -1,12 +1,17 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.principalOrNull
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.Hook
+import io.ktor.server.application.call
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.hooks.ResponseSent
 import io.ktor.server.plugins.callid.callId
 import io.ktor.server.request.httpMethod
 import io.ktor.server.routing.RoutingRoot
 import io.ktor.util.AttributeKey
+import io.ktor.util.cio.ChannelIOException
 import org.slf4j.LoggerFactory
 
 private val started = AttributeKey<Long>("kpui.started")
@@ -26,9 +31,9 @@ internal val RequestLogging = createApplicationPlugin("RequestLogging", ::Reques
         call.attributes.put(template, pathTemplate(call.route))
     }
     onCall { call -> call.attributes.put(started, System.nanoTime()) }
-    on(ResponseSent) { call ->
+    fun ended(call: ApplicationCall) {
         // An unmatched route is answered twice (routing's 404, then StatusPages' problem).
-        if (call.attributes.contains(logged)) return@on
+        if (call.attributes.contains(logged)) return
         call.attributes.put(logged, Unit)
         val millis = (System.nanoTime() - call.attributes[started]) / 1_000_000.0
         val method = call.request.httpMethod.value
@@ -42,6 +47,23 @@ internal val RequestLogging = createApplicationPlugin("RequestLogging", ::Reques
             .addKeyValue("duration_ms", "%.1f".format(millis))
             .log("request")
         live?.answered(method, route, status ?: 0, millis, call.principalOrNull)
+    }
+    on(ResponseSent, ::ended)
+    // Never sent whole: an app that is closed ends its event stream so.
+    on(ClientGone, ::ended)
+}
+
+/** Runs when the client of a call went away before the end of the answer. */
+private object ClientGone : Hook<(ApplicationCall) -> Unit> {
+    override fun install(pipeline: ApplicationCallPipeline, handler: (ApplicationCall) -> Unit) {
+        pipeline.intercept(ApplicationCallPipeline.Setup) {
+            try {
+                proceed()
+            } catch (e: ChannelIOException) {
+                handler(call)
+                throw e
+            }
+        }
     }
 }
 

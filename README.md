@@ -26,6 +26,7 @@ On a Linux computer without Docker, with a page that shows what the server does:
   updates.
 - [api/openapi.yaml](api/openapi.yaml): the contract the apps' client is generated from.
 - [AGENTS.md](AGENTS.md): how to work on it (people and coding agents alike).
+- [GOVERNANCE.md](GOVERNANCE.md): who decides (the maintainer has the final word).
 
 ## How AI is used
 

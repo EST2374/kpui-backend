@@ -19,6 +19,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      # First, because it takes seconds. A step of this job and not a job of its own: `contract` is
+      # a check that main's ruleset requires. Only the commits are fetched, without files.
+      - name: No commit under an AI tool's name
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git init --quiet --bare "$RUNNER_TEMP/commits"
+          git -C "$RUNNER_TEMP/commits" fetch --quiet --no-tags --filter=tree:0 \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$BASE" "$HEAD"
+          GIT_DIR="$RUNNER_TEMP/commits" .github/scripts/commit-identity.sh "$BASE" "$HEAD"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22

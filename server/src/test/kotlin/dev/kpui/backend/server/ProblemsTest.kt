@@ -11,10 +11,14 @@ import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.testing.TestDatabases
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -50,6 +54,27 @@ class ProblemsTest {
             if (response.status == HttpStatusCode.MethodNotAllowed) ProblemCodes.METHOD_NOT_ALLOWED else ProblemCodes.NOT_FOUND,
             response.problem().code,
         )
+    }
+
+    @Test
+    fun aBodyTheRouteDoesNotReadIsTheCallersMistake() = serverTest {
+        val login = """{"email":"a@example.org","password":"x"}"""
+        val asked = listOf(
+            plainClient.post("/api/v1/auth/login"),
+            plainClient.post("/api/v1/auth/login") { setBody(login) },
+            plainClient.post("/api/v1/auth/login") { contentType(ContentType.Text.Plain); setBody(login) },
+            plainClient.post("/api/v1/auth/login") { contentType(ContentType.Application.FormUrlEncoded); setBody("email=a") },
+            plainClient.post("/api/v1/auth/register"),
+            plainClient.post("/api/v1/feedback") { contentType(ContentType.Text.Plain); setBody("hello") },
+            plainClient.post("/oidc/token"),
+        )
+        for (response in asked) {
+            assertEquals(HttpStatusCode.BadRequest, response.status, "${response.call.request.url}")
+            assertEquals(ProblemCodes.REQUEST_INVALID, response.problem().code)
+        }
+        // A body that is too large is still told apart.
+        val large = plainClient.post("/api/v1/auth/login") { contentType(ContentType.Application.Json); setBody("\"" + "a".repeat(200_000) + "\"") }
+        assertEquals(HttpStatusCode.PayloadTooLarge, large.status)
     }
 
     @Test

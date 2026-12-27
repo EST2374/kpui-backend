@@ -9,6 +9,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respondText
@@ -53,6 +54,19 @@ internal fun Application.installProblems() {
                     status = 400,
                     code = ProblemCodes.REQUEST_INVALID,
                     detail = "The body or a parameter of the request is malformed.",
+                ),
+            )
+        }
+        // No body, or one whose Content-Type the route does not read: the caller's mistake, like a
+        // body that is no JSON. Without this it was an "Internal error" with a stack trace in the
+        // log, for anyone who asked without signing in.
+        exception<ContentTransformationException> { call, _ ->
+            call.respondProblem(
+                Problem(
+                    title = "Invalid request",
+                    status = 400,
+                    code = ProblemCodes.REQUEST_INVALID,
+                    detail = "The request has no body, or its Content-Type is not the one this route reads.",
                 ),
             )
         }

@@ -258,8 +258,9 @@ writing `deploy/.env` and its secrets by hand (`openssl rand`, four times with t
 six Compose files named in the same order in every later command, and the setup token out of the
 log.
 
-- **Releases.** A tag `server-v<version>` builds and tests the image and publishes it to GitHub's
-  registry (`ghcr.io/est2374/kpui-backend`, as `<version>`, `<major>.<minor>` and `latest`), for
+- **Releases** (the workflow is there; the first tag is the maintainer's, `docs/RELEASING.md`). A tag `server-v<version>` builds and tests the image and publishes it to GitHub's
+  registry (`ghcr.io/est2374/kpui-backend`, as `<version>`, `<major>.<minor>`,
+  `<major>` and `latest`), for
   amd64 and arm64 (a Raspberry Pi 4 or 5, most home NAS), signed and with a list of what is in it,
   and makes a GitHub Release with that version's part of `CHANGELOG.md`. The notes name the
   contract versions the release serves, so that kpui's rule "the server is updated before the

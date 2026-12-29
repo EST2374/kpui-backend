@@ -1,0 +1,138 @@
+name: Release
+
+# Publishes the server's image to ghcr.io and a GitHub Release when a tag such as server-v1.2.0 is
+# pushed (docs/ROADMAP.md, B17; the maintainer's steps are in docs/RELEASING.md). Started by hand, it
+# builds and tests the image on both processors and publishes nothing: a rehearsal.
+on:
+  push:
+    tags: ["server-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to rehearse, such as 1.2.0 (no tag is needed)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/est2374/kpui-backend
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # What is released has been through review and CI. A tag on another commit is refused.
+      - name: The commit is on main
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: The version has its part of the changelog
+        id: version
+        env:
+          # Through the environment, never into the script's text: a tag's name can hold anything.
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          version="${VERSION#server-v}"
+          scripts/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Each processor's image is built and tested on such a machine, not in an emulator: the smoke
+  # test starts it with every part, in installations that `kpui-backend setup` writes.
+  image:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        run: |
+          docker buildx build --load -f deploy/Dockerfile \
+            --build-arg "KPUI_IMAGE=$IMAGE:$VERSION" -t "$IMAGE:$VERSION" -t kpui-backend:dev .
+      - name: Start it with every part
+        run: KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh
+      - name: Sign in to the registry
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      # The same layers from the builder's cache, now with the list of what is in the image (SBOM)
+      # and where it was built. Without a tag: nobody gets it before both processors passed.
+      - name: Upload it
+        if: github.event_name == 'push'
+        run: |
+          docker buildx build -f deploy/Dockerfile --build-arg "KPUI_IMAGE=$IMAGE:$VERSION" \
+            --sbom=true --provenance=mode=max --metadata-file "$RUNNER_TEMP/image.json" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" .
+          mkdir digests
+          jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json" > "digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [check, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+      # Signing without a key of our own: the signature names this workflow.
+      id-token: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: sigstore/cosign-installer@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - name: One name for both processors, signed
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          tags=(-t "$IMAGE:$VERSION")
+          # A beta or release candidate is fetched only by whoever names it.
+          if [[ "$VERSION" != *-* ]]; then
+            minor="${VERSION%.*}"
+            tags+=(-t "$IMAGE:$minor" -t "$IMAGE:${minor%.*}" -t "$IMAGE:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)"
+          cosign sign --yes "$IMAGE@$digest"
+      - name: The GitHub Release
+        run: |
+          scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "server-v$VERSION" --verify-tag --title "kpui-backend $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

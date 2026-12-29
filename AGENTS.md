@@ -45,6 +45,7 @@ contract is served; `api/not-implemented.txt` lists those of later items as they
 | Back up now into the server's own backups, with files and photos (`KPUI_BACKUPS=true`) | `kpui-backend admin backup` |
 | The smoke test with an image already built as `kpui-backend:dev` | `KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh` |
 | The blob store tests, S3 included (SeaweedFS by Testcontainers, skipped without Docker) | `./gradlew :blobs:test` |
+| Show the notes of a release, as its workflow does (`docs/RELEASING.md`) | `scripts/release-notes.sh <version>` |
 | Create the GitHub labels, milestones and issues of the backlog (maintainer only) | `scripts/create-github-issues.sh` |
 
 There is no system Gradle; always use `./gradlew`. The build needs JDK 21 (Gradle finds it as a
@@ -80,7 +81,7 @@ deploy/            Dockerfile, compose.yaml (a profile per part: caddy, postgres
                    backup and restore; `kpui-backend setup` writes these files into an installation (B17)
 scripts/           laptop.sh (the server for one user, without Docker), the backlog's issues
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
-docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
+docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md, RELEASING.md
 backlog/           issues.tsv: the roadmap's items as GitHub issues, made by scripts/create-github-issues.sh
 ```
 

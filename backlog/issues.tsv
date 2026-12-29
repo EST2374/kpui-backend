@@ -15,7 +15,8 @@ EST2374/kpui-backend	B12	B12: End-to-end encryption	enhancement,area:security,tr
 EST2374/kpui-backend	B13	B13: Contacts over CardDAV	enhancement,track:pim,priority:P2	Phase 3: contacts, calendar, hosting	B1, D3	233
 EST2374/kpui-backend	B14	B14: Calendar over CalDAV	enhancement,track:pim,priority:P2	Phase 3: contacts, calendar, hosting	B13	233
 EST2374/kpui-backend	B15	B15: Chat on Matrix: a homeserver of our own without federation	enhancement,track:messenger,priority:P1	Phase 2: files, photos, push, chat	B0, B1	220
-EST2374/kpui-backend	B16	B16: A hosted server in the EU	enhancement,area:ops,track:ops,priority:P2	Phase 3: contacts, calendar, hosting	B5, B10, B12
+EST2374/kpui-backend	B17	B17: A server running in minutes: releases, one setup command, updates	enhancement,area:ops,track:ops,priority:P1	Phase 3: contacts, calendar, hosting	B5
+EST2374/kpui-backend	B16	B16: A hosted server in the EU	enhancement,area:ops,track:ops,priority:P2	Phase 3: contacts, calendar, hosting	B5, B10, B12, B17
 EST2374/kpui-backend	D4	D4: Federation for the chat	question,track:messenger,track:privacy	Phase 3: contacts, calendar, hosting	—	
 EST2374/kpui-backend	D2	D2: Search on the server or only on the devices	question,track:privacy	Phase 2: files, photos, push, chat	—
 EST2374/kpui-backend	D3	D3: CardDAV and CalDAV - our own or beside us	question,track:pim	Phase 3: contacts, calendar, hosting	—

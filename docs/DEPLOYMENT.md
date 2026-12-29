@@ -6,7 +6,8 @@ step is there; an operator who runs the server for people outside their own hous
 needs the texts and records listed at the end.
 
 The commands are run from a clone of this repository on the server. There is no published
-image yet (the first release is on the roadmap), so the image is built there.
+image yet (the first release comes with B17 on the roadmap, together with a single command
+that sets everything up), so the image is built there.
 
 To try the apps against a server of your own first, without a domain or Docker, see
 "On a laptop" at the end.

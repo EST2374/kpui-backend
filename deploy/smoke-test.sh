@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the image with Compose on SQLite, on PostgreSQL, with blobs in S3 (SeaweedFS) and with the
+# Has the image set installations up (`kpui-backend setup`), starts them with Compose on SQLite, on PostgreSQL, with blobs in S3 (SeaweedFS) and with the
 # Matrix homeserver (signing in there, its backup, erasing an account there), and
 # checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of a
 # picture, checks a signature over a device's keys, stores a contact over CardDAV and an event
@@ -9,9 +9,13 @@
 #
 #   deploy/smoke-test.sh          (uses ports 8080 and 8008 on localhost; removes its volumes afterwards)
 #
+# The installations are Compose projects of their own name (kpui-smoke), so that one that runs here is
+# never touched.
+#
 # KPUI_SMOKE_BUILD=0 starts an image built before (kpui-backend:dev) instead of building it.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export COMPOSE_PROJECT_NAME=kpui-smoke
 
 ready() {
   for _ in $(seq 1 120); do
@@ -22,13 +26,13 @@ ready() {
   return 1
 }
 
-# Registers the first account with the setup token from the log, then reads it with the access
-# token: Argon2id, the database and the token lookup in the real image.
+# Registers the first account with the token that `admin first-account` shows, then reads it with the
+# access token: Argon2id, the database and the token lookup in the real image.
 first_account() {
   local body
   local setup
-  setup="$(docker compose "$@" logs --no-log-prefix server | grep -oE '^  [A-Za-z0-9_-]{43}$' | tail -1 | tr -d ' ')"
-  [[ -n "$setup" ]] || { echo "no setup token in the log" >&2; return 1; }
+  setup="$(docker compose exec -T server kpui-backend admin first-account | sed -nE 's/^Invite: ([A-Za-z0-9_-]{43})$/\1/p')"
+  [[ -n "$setup" ]] || { echo "no token for the first account" >&2; return 1; }
   body="$(curl -sf -H 'Content-Type: application/json' localhost:8080/api/v1/auth/register \
     -d '{"invite_token":"'"$setup"'","username":"admin","display_name":"Admin","password":"smoke-test-password","device":{"name":"Smoke test","platform":"linux"}}')" \
     || { echo "registering with the setup token failed" >&2; return 1; }
@@ -217,11 +221,11 @@ backup_and_restore() {
   key="$(vapid_key)"
   [[ "${#key}" == 87 ]] || { echo "no VAPID key: '$key'" >&2; return 1; }
   if [[ -n "${matrix:-}" ]]; then matrix_say "said before the backup"; fi
-  ./backup.sh "$dir/backup" "${files[@]}"
+  ./backup.sh "$dir/backup"
   if [[ -n "${matrix:-}" ]]; then matrix_say "said after the backup"; fi
   note "after the backup"
   blob "a photo after the backup"
-  ./restore.sh "$dir/backup" "${files[@]}"
+  ./restore.sh "$dir/backup"
   ready 200
   changes="$(curl -sf -H "Authorization: Bearer $access" "localhost:8080/api/v1/sync/changes?token=$token")"
   grep -q '"reset":true' <<<"$changes" || { echo "the restore did not reset sync tokens" >&2; return 1; }
@@ -233,60 +237,60 @@ backup_and_restore() {
   rm -rf "$dir"
 }
 
+# $1 names the run; the rest are the setup's options.
 run() {
-  local name="$1"; shift
+  local name="$1" dir; shift
   echo "== $name"
-  trap 'docker compose '"$*"' logs server | tail -40; docker compose '"$*"' down -v' EXIT
-  files=()
-  for arg in "$@"; do [[ "$arg" == -f ]] || files+=("$arg"); done
-  if [[ "${KPUI_SMOKE_BUILD:-1}" == 0 ]]; then
-    docker compose "$@" up -d --quiet-pull
-  else
-    docker compose "$@" up -d --build --quiet-pull
-  fi
+  dir="$(mktemp -d)"
+  docker run --rm -u "$(id -u):$(id -g)" -v "$dir:/setup" kpui-backend:dev setup "$@"
+  cd "$dir"
+  trap 'docker compose logs server | tail -40; docker compose down -v' EXIT
+  docker compose up -d --wait --quiet-pull
   ready 200
-  docker compose "$@" restart server
+  docker compose restart server
   ready 200
-  first_account "$@"
+  first_account
   photo
   verify_device
   contact
   event
   matrix=""
-  if docker compose "$@" config --services | grep -qx matrix; then matrix_login; fi
+  if docker compose config --services | grep -qx matrix; then matrix_login; fi
   backup_and_restore
   if [[ -n "$matrix" ]]; then matrix_restored_and_erased; fi
-  if docker compose "$@" config --services | grep -qx postgres; then
-    docker compose "$@" stop postgres
+  if docker compose config --services | grep -qx postgres; then
+    docker compose stop postgres
     ready 503
-    docker compose "$@" start postgres
+    docker compose start postgres
     ready 200
   fi
-  if docker compose "$@" config --services | grep -qx s3; then
-    docker compose "$@" stop s3
+  if docker compose config --services | grep -qx s3; then
+    docker compose stop s3
     ready 503
-    docker compose "$@" start s3
+    docker compose start s3
     ready 200
   fi
-  if docker compose "$@" logs server | grep -q '"level":"ERROR"'; then
+  if docker compose logs server | grep -q '"level":"ERROR"'; then
     echo "The server logged errors" >&2
     return 1
   fi
-  docker compose "$@" down -v
+  docker compose down -v
   trap - EXIT
+  cd - >/dev/null
+  rm -rf "$dir"
   echo "ok"
 }
 
-export KPUI_MATRIX_SERVER_NAME=smoke.test KPUI_MATRIX_SECRET=smoke-test-secret-0123456789abcdef KPUI_MATRIX_TOKEN=smoke-test-token-0123456789abcdef
+if [[ "${KPUI_SMOKE_BUILD:-1}" != 0 ]]; then docker build --quiet -f deploy/Dockerfile -t kpui-backend:dev .; fi
 
 # Each of them by its name, or all of them.
 for name in "${@:-sqlite postgresql s3 matrix}"; do
   for one in $name; do
     case "$one" in
-      sqlite) run sqlite -f compose.yaml ;;
-      postgresql) run postgresql -f compose.yaml -f compose.postgres.yaml ;;
-      s3) run s3 -f compose.yaml -f compose.s3.yaml ;;
-      matrix) run matrix -f compose.yaml -f compose.matrix.yaml ;;
+      sqlite) run sqlite --local ;;
+      postgresql) run postgresql --local --postgres ;;
+      s3) run s3 --local --s3 ;;
+      matrix) run matrix --local --chat smoke.test ;;
       *) echo "no such run: $one" >&2; exit 2 ;;
     esac
   done

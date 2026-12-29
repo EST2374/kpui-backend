@@ -43,7 +43,16 @@ dependencies {
     testImplementation(libs.logback)
 }
 
+// The files of an installation, which `kpui-backend setup` writes (Setup.FILES).
+tasks.processResources {
+    from(rootProject.layout.projectDirectory.dir("deploy")) {
+        include("compose.yaml", "Caddyfile", "matrix/tuwunel.toml", "backup.sh", "restore.sh")
+        into("deploy")
+    }
+}
+
 tasks.test {
+    systemProperty("kpui.deploy", rootProject.layout.projectDirectory.dir("deploy").asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
 }
 
@@ -64,7 +73,7 @@ tasks.register<Test>("matrixTest") {
     testClassesDirs = matrixTest.output.classesDirs
     classpath = matrixTest.runtimeClasspath
     val deploy = rootProject.layout.projectDirectory.dir("deploy")
-    inputs.files(deploy.file("matrix/tuwunel.toml"), deploy.file("compose.matrix.yaml"))
+    inputs.files(deploy.file("matrix/tuwunel.toml"), deploy.file("compose.yaml"))
     systemProperty("kpui.deploy", deploy.asFile.absolutePath)
 }
 

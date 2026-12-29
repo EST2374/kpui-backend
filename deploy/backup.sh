@@ -3,26 +3,24 @@
 # own consistent copy, PostgreSQL with pg_dump), then the blobs of the file store. Blobs are
 # named by their content and deleted only a week after nothing refers to them, so a copy taken
 # after the database has every blob the database names. Blobs in S3 are backed up with the
-# bucket (docs/DEPLOYMENT.md). With compose.matrix.yaml, also the homeserver's database and files.
+# bucket (docs/DEPLOYMENT.md). With the chat, also the homeserver's database and files. The settings
+# and secrets (.env) come along.
 #
-#   deploy/backup.sh <dir> [compose files...]
-#   deploy/backup.sh /backups/2026-12-19                          (SQLite: compose.yaml)
-#   deploy/backup.sh /backups/2026-12-19 compose.yaml compose.postgres.yaml
+#   ./backup.sh <new directory>
 #
-# Compose files are relative to deploy/. Copy the directory off the server afterwards (the
-# deployment guide shows restic); restore it with deploy/restore.sh.
+# It backs up the installation it lies in. Copy the directory off the server afterwards (the
+# deployment guide shows restic); restore it with restore.sh.
 set -euo pipefail
 
-if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <dir> [compose files...]" >&2
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 <new directory>   (the Compose files are no longer named: .env says what runs)" >&2
   exit 2
 fi
+# Whoever reads the backup reads everything: it is for its owner alone.
+umask 077
 target="$(mkdir -p "$1" && cd "$1" && pwd)"
-shift
 cd "$(dirname "${BASH_SOURCE[0]}")"
-files=("${@:-compose.yaml}")
 compose=(docker compose)
-for f in "${files[@]}"; do compose+=(-f "$f"); done
 
 if [[ -n "$(ls -A "$target")" ]]; then
   echo "$target is not empty; back up into a new directory" >&2
@@ -58,5 +56,6 @@ if "${compose[@]}" config --services | grep -qx matrix; then
     [ -f checkpoint/CURRENT ] || { echo "the homeserver made no checkpoint" >&2; exit 1; }
     mkdir -p media && tar -cf - checkpoint media && rm -rf checkpoint' > "$target/matrix.tar"
 fi
+if [[ -f .env ]]; then cp .env "$target/env"; fi
 date -u +%Y-%m-%dT%H:%M:%SZ > "$target/created"
 echo "Backed up to $target"

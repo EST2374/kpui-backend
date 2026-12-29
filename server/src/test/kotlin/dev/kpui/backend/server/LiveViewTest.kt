@@ -99,7 +99,7 @@ class LiveViewTest {
     @Test
     fun onlyTheLastRequestsAreKept() = liveTest {
         val alice = signIn("alice", "Laptop")
-        get("/readyz", null)
+        get("/api/v1/account", null)
         repeat(LiveView.KEPT) { get("/healthz", null) }
         assertEquals(setOf("/healthz"), requests(alice, LiveView.KEPT).map { it.route }.toSet())
     }

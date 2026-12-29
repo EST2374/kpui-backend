@@ -1,6 +1,7 @@
 package dev.kpui.backend.server
 
 import dev.kpui.backend.auth.DeviceInfo
+import dev.kpui.backend.auth.RegisterRequest
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.db.Dialect
@@ -8,6 +9,7 @@ import dev.kpui.backend.db.ServerState
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -53,6 +55,37 @@ class AdminTest {
         assertEquals(43, token.trim().length, "256 bits as base64url")
         assertEquals(2, admin("invite", "--owner").first)
         assertEquals(2, admin("frobnicate").first)
+    }
+
+    private suspend fun ServerTest.firstAccount(answers: List<String?>): Pair<Int, String> {
+        val out = ByteArrayOutputStream()
+        val print = PrintStream(out)
+        val probes = answers.iterator()
+        val first = FirstAccount("https://kpui.example.org", draw = true, tries = answers.size, pause = Duration.ZERO) { probes.next() }
+        return AdminCommand.run(services, listOf("first-account"), "".reader().buffered(), print, print, first) to out.toString()
+    }
+
+    @Test
+    fun theFirstAccountGetsATokenOnceTheServerAnswers() = serverTest {
+        val (code, output) = firstAccount(listOf("there is no valid certificate", null))
+        assertEquals(0, code, output)
+        assertTrue("Server: https://kpui.example.org\n" in output, output)
+        assertTrue("▄" in output, "the QR code")
+        val token = Regex("Invite: (\\S+)").find(output)!!.groupValues[1]
+        services.auth.register(RegisterRequest(token, "alice", "Alice", "a-long-password", DeviceInfo("Phone", "android")))
+        assertEquals(Roles.ADMIN, assertNotNull(services.auth.findAccount("alice")).role)
+
+        val (again, words) = firstAccount(listOf(null))
+        assertEquals(1, again)
+        assertTrue("admin invite" in words, words)
+    }
+
+    @Test
+    fun aServerThatDoesNotAnswerIsSaidWithWhatToLookAt() = serverTest {
+        val (code, output) = firstAccount(listOf("there is no valid certificate", "there is no valid certificate"))
+        assertEquals(1, code)
+        assertTrue("there is no valid certificate" in output && "docker compose logs caddy" in output, output)
+        assertTrue("Invite: " in output, "the token is good all the same")
     }
 
     @Test

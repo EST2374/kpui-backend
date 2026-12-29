@@ -548,7 +548,7 @@ server knows its own address (`kpui.oidc.issuer`).
 
 ### The homeserver beside the server (B15)
 
-`deploy/compose.matrix.yaml` runs Tuwunel with `deploy/matrix/tuwunel.toml`. The apps talk to it
+The profile `matrix` of `deploy/compose.yaml` runs Tuwunel with `deploy/matrix/tuwunel.toml`. The apps talk to it
 directly; no message passes through this server. `chat/` is what remains to be done here:
 
 - **Where it is.** `GET /api/v1/chat/config` tells the app the homeserver's address, so that
@@ -625,7 +625,7 @@ mail.
 - Retention: a job in the server (`privacy/Retention.kt`) runs at start and then daily and
   removes tombstones, remembered mutation results, and ended sessions and invites past their
   periods (`kpui.retention`).
-- TLS ends at a reverse proxy (Caddy in `deploy/compose.caddy.yaml`). The exception is the port
+- TLS ends at a reverse proxy (the profile `caddy` of `deploy/compose.yaml`). The exception is the port
   for the own network (`server/HomeNetwork.kt`, off by default), for a computer without a domain,
   where no authority issues a certificate: the server signs one itself (EC P-256, written with the
   JDK alone) and keeps it in `home-network.p12` in the data directory, readable by its owner. An app

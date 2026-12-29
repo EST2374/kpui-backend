@@ -41,6 +41,12 @@ class RequestLoggingTest {
     }
 
     @Test
+    fun aServerThatIsReadyDoesNotSaySoEveryFewSeconds() = serverTest {
+        client.get("/readyz")
+        assertEquals(emptyList(), appender.list.toList())
+    }
+
+    @Test
     fun nothingFromTheUrlReachesTheLog() = serverTest {
         plainClient.get("/api/v1/devices/0190f5a0-0000-7000-8000-000000000000?token=secret-sync-token")
         val event = appender.list.single()

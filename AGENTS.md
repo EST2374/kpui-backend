@@ -34,18 +34,16 @@ contract is served; `api/not-implemented.txt` lists those of later items as they
 | Run the server on SQLite in `./data` (localhost only, readable logs, accounts `alice` and `bob` from `dev/seed.conf`) | `./gradlew :server:run --args="--dev"` |
 | The server on your own computer with a menu entry, a phone over USB and the live view (`docs/DEPLOYMENT.md`, "On a laptop") | `scripts/laptop.sh install`, then `~/.local/share/kpui-backend/laptop.sh start --open` (`stop`, `status`, `logs`) |
 | Make an account or an invite on the configured database | `kpui-backend admin create-user <username> <display name> [--admin]` (password on stdin) / `kpui-backend admin invite [--admin]`; from the repository `./gradlew :server:run --args="--dev admin invite"` |
-| Run the image with SQLite in a volume | `docker compose -f deploy/compose.yaml up --build` |
-| The same with PostgreSQL | `docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build` |
+| Run the image with SQLite in a volume (`compose.override.yaml` builds it) | `cd deploy && docker compose up --build` |
+| Make an installation as an operator does, in an empty directory: with PostgreSQL, S3 and the chat too | `docker build -f deploy/Dockerfile -t kpui-backend:dev .`, then there `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/setup" kpui-backend:dev setup --local --postgres --s3 --chat localhost` and `docker compose up -d --wait` |
+| Show what an app needs for the first account, as a QR code too | `docker compose exec server kpui-backend admin first-account` |
 | Build the image, start it on both databases, with S3 and with the Matrix homeserver, and check it (what CI's `image` job runs) | `deploy/smoke-test.sh`, or some of it: `deploy/smoke-test.sh sqlite matrix` |
 | The real Matrix homeserver with the deployed configuration: signing in, talking, erasing (Docker; not part of `verify`) | `./gradlew :server:matrixTest` |
-| Run the image with the Matrix homeserver (set the three `KPUI_MATRIX_*` values the file names) | `docker compose -f deploy/compose.yaml -f deploy/compose.matrix.yaml up --build` |
 | Build the server image only | `docker build -f deploy/Dockerfile -t kpui-backend .` |
-| Back up / restore an installation (compose files after the directory, relative to `deploy/`) | `deploy/backup.sh <dir> [files...]` / `deploy/restore.sh <dir> [files...]` |
+| Back up / restore an installation (the scripts lie beside its `compose.yaml`) | `./backup.sh <new dir>` / `./restore.sh <dir>` |
 | Copy the SQLite database while the server runs / make every device resync after a restore | `kpui-backend admin backup <file>` / `kpui-backend admin renew-epoch` |
 | Back up now into the server's own backups, with files and photos (`KPUI_BACKUPS=true`) | `kpui-backend admin backup` |
-| Run the image behind Caddy with TLS for a domain (`docs/DEPLOYMENT.md`) | `docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build` |
 | The smoke test with an image already built as `kpui-backend:dev` | `KPUI_SMOKE_BUILD=0 deploy/smoke-test.sh` |
-| Run the image with blobs in S3 (SeaweedFS beside it) | `docker compose -f deploy/compose.yaml -f deploy/compose.s3.yaml up --build` |
 | The blob store tests, S3 included (SeaweedFS by Testcontainers, skipped without Docker) | `./gradlew :blobs:test` |
 | Create the GitHub labels, milestones and issues of the backlog (maintainer only) | `scripts/create-github-issues.sh` |
 
@@ -78,7 +76,8 @@ pim/               contacts and calendar: their collections, CardDAV and CalDAV 
 server/            the Ktor application: configuration, problems, request logs, health, wiring, main,
                    and the live view (its page is in resources/live, plain HTML, CSS and JavaScript)
 testing/           fixtures shared by the modules' tests: both databases, the contract validator
-deploy/            Dockerfile, compose files (SQLite, PostgreSQL, Caddy, S3, ntfy, Matrix), the smoke test, backup and restore
+deploy/            Dockerfile, compose.yaml (a profile per part: caddy, postgres, s3, ntfy, matrix), the smoke test,
+                   backup and restore; `kpui-backend setup` writes these files into an installation (B17)
 scripts/           laptop.sh (the server for one user, without Docker), the backlog's issues
 dev/               seed.conf: accounts for development (alice and bob)                         (B1)
 docs/              architecture.md, ROADMAP.md, PRIVACY.md, DEPLOYMENT.md
@@ -133,7 +132,7 @@ continue without a named item, take the first open one whose dependencies have l
    A change to the image, Compose or the server's start: `deploy/smoke-test.sh`.
 2. A change to the contract: lint it, and in the workspace run `scripts/sync-openapi.sh --check`
    to see what the kpui client must follow.
-3. A change an app sees: run `docker compose -f deploy/compose.yaml up` and try it from the app
+3. A change an app sees: run `docker compose up` in `deploy/` and try it from the app
    on the desktop and on the phone, offline included (the slice's check in the roadmap).
 
 Add or extend a test for every behaviour change. Sync changes need a case in the convergence

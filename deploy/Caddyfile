@@ -9,11 +9,24 @@
 {$KPUI_DOMAIN} {
 	header Strict-Transport-Security "max-age=31536000"
 	# Caddy replaces X-Forwarded-For with the client's address, which the server trusts for its
-	# rate limits (KPUI_HTTP_TRUST_FORWARDED_HEADERS in compose.caddy.yaml). The events stream
+	# rate limits (KPUI_HTTP_TRUST_FORWARDED_HEADERS in .env). The events stream
 	# (Server-Sent Events) is passed through unbuffered, as Caddy does for text/event-stream.
 	reverse_proxy server:8080
 }
 
-# Sites of optional Compose files (deploy/compose.ntfy.yaml mounts ntfy.caddy here). A glob that
-# matches nothing imports nothing, so an installation without them needs no change.
-import /etc/caddy/sites/*.caddy
+# The push server (profile `ntfy`) under its own domain. Without one, compose.yaml gives a name
+# here that cannot exist, and the site is never asked for.
+{$KPUI_NTFY_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# The phones keep a long-lived connection open to ntfy; Caddy passes it through unbuffered.
+	reverse_proxy ntfy:80
+}
+
+# The homeserver (profile `matrix`) under its own domain, like the push server.
+{$KPUI_MATRIX_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	# The administration is for kpui-backend, which reaches it on the Compose network.
+	respond /_synapse/* 404
+	# The apps wait up to half a minute for news (`/sync`); Caddy passes that through.
+	reverse_proxy matrix:8008
+}

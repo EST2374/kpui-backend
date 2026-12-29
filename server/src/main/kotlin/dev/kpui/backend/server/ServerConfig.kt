@@ -30,14 +30,21 @@ public data class CommandLine(
      * `admin create-user ...` or `admin invite ...` (see [AdminCommand]).
      */
     val admin: List<String>? = null,
+    /** Making an installation instead of serving, with the options (see [Setup]). */
+    val setup: List<String>? = null,
 ) {
     public companion object {
         /** Usage, for `--help` and mistakes. */
-        public const val USAGE: String = """Usage: kpui-backend [--dev] [--config <file>] [admin <command>]
+        public const val USAGE: String = """Usage: kpui-backend [--dev] [--config <file>] [admin <command> | setup]
   --dev            listen on 127.0.0.1 and log readable lines instead of JSON; create the
                    development accounts of dev/seed.conf if it exists
   --config <file>  read settings from a HOCON file (see server/src/main/resources/kpui-defaults.conf)
+  setup            in the image: write the Compose file and the settings of an installation
+                   (setup --help)
 Administration, on the configured database, instead of serving:
+  admin first-account
+                   wait until the server is reachable, then show what an app needs to make the
+                   first account, the admin's
   admin create-user <username> <display name> [--admin]
                    create an account; the password is read from standard input
   admin invite [--admin]
@@ -55,7 +62,8 @@ Administration, on the configured database, instead of serving:
   admin feedback-forget <issue number>
                    delete the address left with one report
 Environment variables override the settings: KPUI_HTTP_HOST, KPUI_HTTP_PORT,
-KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
+KPUI_HTTP_TRUST_FORWARDED_HEADERS, KPUI_PUBLIC_URL (where the apps reach the server, such as
+https://kpui.example.org), KPUI_DATA_DIR, KPUI_DB_URL, KPUI_DB_USER, KPUI_DB_PASSWORD
 (or KPUI_DB_PASSWORD_FILE), KPUI_DB_MAX_POOL_SIZE, KPUI_RETENTION_TOMBSTONES,
 KPUI_RETENTION_MUTATION_RESULTS, KPUI_RETENTION_EXPIRED, KPUI_RETENTION_UNREFERENCED_BLOBS
 (durations such as 90d), KPUI_BLOBS_STORE (file or s3), KPUI_BLOBS_MAX_SIZE, KPUI_BLOBS_QUOTA
@@ -94,6 +102,7 @@ only) and KPUI_BACKUPS_DIR (where to; empty: backups in the data directory)."""
                         require(command.isNotEmpty()) { "admin needs a command: create-user or invite" }
                         result.copy(admin = command)
                     }
+                    "setup" -> result.copy(setup = buildList { while (rest.hasNext()) add(rest.next()) })
                     else -> throw IllegalArgumentException("Unknown argument: $arg")
                 }
             }
@@ -115,6 +124,8 @@ public data class ServerConfig(
      * rate limits use it; without it, every client behind the proxy shares the proxy's limits.
      */
     val trustForwardedHeaders: Boolean = false,
+    /** Where the apps reach the server, without a trailing slash. Only `admin first-account` shows it. */
+    val publicUrl: String = "http://localhost:$port",
     /** How long the server keeps tombstones, mutation results, expired sessions and unreferenced blobs. */
     val retention: RetentionConfig = RetentionConfig(),
     /** The limits of blobs. */
@@ -146,6 +157,7 @@ public data class ServerConfig(
             "KPUI_HTTP_HOST" to "kpui.http.host",
             "KPUI_HTTP_PORT" to "kpui.http.port",
             "KPUI_HTTP_TRUST_FORWARDED_HEADERS" to "kpui.http.trust-forwarded-headers",
+            "KPUI_PUBLIC_URL" to "kpui.http.public-url",
             "KPUI_DATA_DIR" to "kpui.data-dir",
             "KPUI_DB_URL" to "kpui.db.url",
             "KPUI_DB_USER" to "kpui.db.user",
@@ -235,6 +247,9 @@ public data class ServerConfig(
                 ),
                 dev = dev,
                 trustForwardedHeaders = config.getBoolean("http.trust-forwarded-headers"),
+                publicUrl = config.getString("http.public-url").trim().trimEnd('/').ifEmpty { "http://localhost:${config.getInt("http.port")}" }.also {
+                    require(it.startsWith("https://") || it.startsWith("http://")) { "kpui.http.public-url is an http: or https: address" }
+                },
                 retention = RetentionConfig(
                     tombstones = config.getDuration("retention.tombstones"),
                     mutationResults = config.getDuration("retention.mutation-results"),

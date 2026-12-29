@@ -22,9 +22,12 @@ COPY --from=build /src/server/build/install/kpui-backend /opt/kpui-backend
 RUN useradd --system --uid 10001 --home-dir /data kpui \
     && mkdir /data && chown kpui /data
 USER kpui
+# The name this image is published under, which `kpui-backend setup` writes into the installation.
+ARG KPUI_IMAGE=kpui-backend:dev
 ENV JAVA_HOME=/opt/java \
-    PATH=/opt/java/bin:$PATH \
-    KPUI_DATA_DIR=/data
+    PATH=/opt/kpui-backend/bin:/opt/java/bin:$PATH \
+    KPUI_DATA_DIR=/data \
+    KPUI_IMAGE=$KPUI_IMAGE
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/opt/kpui-backend/bin/kpui-backend"]

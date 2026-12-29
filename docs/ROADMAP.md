@@ -265,23 +265,28 @@ log.
   contract versions the release serves, so that kpui's rule "the server is updated before the
   apps that need it" (kpui's R9) has a release to point to. The Compose files pull the image
   instead of building it; `--build` stays for development.
-- **One Compose file with profiles.** `deploy/compose.yaml` holds every service, and
-  `COMPOSE_PROFILES` in `deploy/.env` (`caddy`, `postgres`, `s3`, `ntfy`, `matrix`) chooses which
-  run. Every later command is then `docker compose up -d` in `deploy/`, without a list of files.
-  The files of today keep working for one release and then go, with a note in `CHANGELOG.md` on
-  moving over.
-- **`setup`**, which runs in the image itself, so that nothing but Docker is installed on the
-  host: `docker run --rm -it -v "$PWD:/setup" ghcr.io/est2374/kpui-backend setup`. The guide shows
-  no `curl | sh`. It:
-  - asks for the domain, an e-mail address for Let's Encrypt and the parts (database, where files
-    go, push, chat), each with today's default;
-  - writes `deploy/.env` with mode 600 and every secret generated (the database's password, the
-    homeserver's secret and token, the OpenID Connect client's secret), and the Compose file;
-  - checks before it starts anything that the domain's A and AAAA records name this host and that
-    ports 80 and 443 are reachable from outside, and says which is not;
-  - starts everything, waits for `/readyz`, and shows the setup token as a link and a QR code that
-    the apps' Sync page scans, so that the first account, the admin, is made on the phone without
-    anyone reading a log.
+- **One Compose file with profiles** (landed). `deploy/compose.yaml` holds every service, and
+  `COMPOSE_PROFILES` in `.env` (`caddy`, `postgres`, `s3`, `ntfy`, `matrix`) chooses which
+  run. Every later command is then `docker compose up -d` in the installation's directory, without a
+  list of files. The seven files of before are gone at once and not after a release, because there
+  has been none; `CHANGELOG.md` says how to move over.
+- **`setup`** (landed), which runs in the image itself, so that nothing but Docker is installed on
+  the host: `docker run --rm -it --network host -u "$(id -u):$(id -g)" -v "$PWD:/setup"
+  ghcr.io/est2374/kpui-backend setup`. The guide shows no `curl | sh`. It:
+  - asks for the domain, an e-mail address for Let's Encrypt and the parts (database, push, chat),
+    each with a default; options answer the same for a script;
+  - writes `.env` with mode 600 and every secret generated (the database's password, the S3
+    store's, the homeserver's token, the OpenID Connect client's secret), and the files of its
+    version; in a directory that has an installation it brings the files and keeps the settings;
+  - checks before that whether the domains' A and AAAA records name this host and whether ports 80,
+    443 and 8080 are free. Whether the ports are reachable from outside cannot be seen from the
+    host itself; Let's Encrypt finds out, and the last command says so when it failed;
+  - starts nothing. That would take Docker's socket in our container, which is being root on the
+    host. `docker compose up -d --wait` starts it instead, and
+    `docker compose exec server kpui-backend admin first-account` waits until the server answers at
+    its domain and shows the setup token as text and as a QR code: three commands in all. The
+    code holds the text of the apps' invites, which a phone's camera reads; scanning it in the
+    Sync page itself is left (kpui).
 - **`update`**, the same way: backs up as `deploy/backup.sh` does, pulls the newest image of the
   same major version, starts it and waits for `/readyz`; when a migration fails it puts the backup
   back and starts the version before. The setup offers automatic updates of patch versions (a

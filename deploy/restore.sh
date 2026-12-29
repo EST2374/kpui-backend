@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Restores a backup made by deploy/backup.sh into an installation, replacing its database and
+# Restores a backup made by backup.sh into the installation it lies in, replacing its database and
 # the blobs of the file store (blobs in S3 stay as the bucket has them), and renews the
 # server's epoch so that every device resyncs in full (docs/architecture.md, "Pulling
-# changes"). With compose.matrix.yaml, also the homeserver's database and files. Both are
+# changes"). With the chat, also the homeserver's database and files. Both are
 # stopped meanwhile.
 #
-#   deploy/restore.sh <dir> [compose files...]     (the same compose files as the backup's)
+#   ./restore.sh <dir>
+#
+# On a new host, first put the backup's `env` back as .env: it has the secrets that the restored
+# databases know, and says what runs.
 set -euo pipefail
 
-if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <dir> [compose files...]" >&2
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 <directory of a backup>" >&2
   exit 2
 fi
 source_dir="$(cd "$1" && pwd)"
-shift
 cd "$(dirname "${BASH_SOURCE[0]}")"
-files=("${@:-compose.yaml}")
 compose=(docker compose)
-for f in "${files[@]}"; do compose+=(-f "$f"); done
 
 kind="$(cat "$source_dir/database")"
 if "${compose[@]}" config --services | grep -qx postgres; then installed=postgresql; else installed=sqlite; fi
@@ -26,7 +26,7 @@ if [[ "$kind" != "$installed" ]]; then
   exit 1
 fi
 if [[ -f "$source_dir/matrix.tar" ]] && ! "${compose[@]}" config --services | grep -qx matrix; then
-  echo "The backup has a homeserver, the installation has none: add compose.matrix.yaml" >&2
+  echo "The backup has a homeserver, the installation has none: it needs the profile matrix in .env" >&2
   exit 1
 fi
 

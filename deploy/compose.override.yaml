@@ -1,0 +1,12 @@
+# Only in the repository: Compose reads this file with compose.yaml by itself when it is started in
+# this directory, and builds the image from the sources instead of fetching a release:
+#   cd deploy && docker compose up --build
+# An installation (`kpui-backend setup`) does not have it.
+services:
+  server:
+    image: kpui-backend:dev
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+  matrix-files:
+    image: kpui-backend:dev

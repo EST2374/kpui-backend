@@ -14,7 +14,7 @@ Closes #
 
 - [ ] `./gradlew verify` on SQLite
 - [ ] `./gradlew verify -Pdb=postgres`
-- [ ] Tried from a kpui app against `docker compose -f deploy/compose.yaml up` (needed when an app sees the change)
+- [ ] Tried from a kpui app against `cd deploy && docker compose up` (needed when an app sees the change)
 
 ## Privacy
 

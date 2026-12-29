@@ -17,8 +17,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.PrintStream
 import java.nio.file.Files
+import java.nio.file.Path
 import java.sql.SQLException
 import kotlin.system.exitProcess
 
@@ -34,6 +38,12 @@ public fun main(args: Array<String>) {
     if (commandLine.help) {
         println(CommandLine.USAGE)
         return
+    }
+    commandLine.setup?.let { options ->
+        if ("--help" in options) return println(Setup.USAGE)
+        val image = System.getenv("KPUI_IMAGE") ?: "kpui-backend:dev"
+        val directory = Path.of(System.getenv("KPUI_SETUP_DIR") ?: "/setup")
+        exitProcess(Setup(directory, image, System.`in`.bufferedReader(), utf8(FileDescriptor.out), utf8(FileDescriptor.err)).run(options))
     }
     // Before the first logger exists: development logs are lines for people, not JSON.
     if (commandLine.dev) System.setProperty("logback.configurationFile", "logback-dev.xml")
@@ -77,7 +87,10 @@ public fun main(args: Array<String>) {
     )
 
     commandLine.admin?.let { command ->
-        val code = runBlocking { AdminCommand.run(services, command, System.`in`.bufferedReader(), System.out, System.err) }
+        val code = runBlocking { 
+            val firstAccount = FirstAccount(config.publicUrl, draw = System.console() != null)
+            AdminCommand.run(services, command, System.`in`.bufferedReader(), utf8(FileDescriptor.out), utf8(FileDescriptor.err), firstAccount)
+        }
         db.close()
         exitProcess(code)
     }
@@ -126,6 +139,9 @@ public fun main(args: Array<String>) {
         .log("kpui-backend starting")
     server.start(wait = true)
 }
+
+/** A container has no locale, and Java would write a question mark for everything but ASCII. */
+private fun utf8(descriptor: FileDescriptor) = PrintStream(FileOutputStream(descriptor), true, Charsets.UTF_8)
 
 /** The HTTP server on [host] and [port], and with [homeNetwork] on its port too, encrypted; not started yet. */
 internal fun httpServer(services: Services, host: String, port: Int, homeNetwork: HomeNetwork?): EmbeddedServer<*, *> =

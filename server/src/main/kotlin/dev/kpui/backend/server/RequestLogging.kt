@@ -39,6 +39,9 @@ internal val RequestLogging = createApplicationPlugin("RequestLogging", ::Reques
         val method = call.request.httpMethod.value
         val route = call.attributes.getOrNull(template) ?: "unmatched"
         val status = call.response.status()?.value
+        // The container asks every five seconds whether the server is ready. That it is says nothing,
+        // and would push everything else out of the log and the live view.
+        if (route == "/readyz" && status == 200) return
         log.atInfo()
             .addKeyValue("request_id", call.callId)
             .addKeyValue("method", method)

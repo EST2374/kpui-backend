@@ -1,6 +1,6 @@
 # The Matrix homeserver (Tuwunel) beside kpui-backend, for the chat app (docs/DEPLOYMENT.md,
 # "The Matrix homeserver"). What differs per installation (names, addresses, secrets) comes from
-# compose.matrix.yaml as TUWUNEL_* variables; what is written here is the same everywhere.
+# compose.yaml as TUWUNEL_* variables; what is written here is the same everywhere.
 # Every setting not named keeps Tuwunel's default.
 
 [global]
@@ -47,7 +47,7 @@ via_existing_session = false
 approved_redirect_hosts = ["dev.kpui.chat:"]
 
 # Names that no account can have (theirs start with a letter or a digit): the homeserver's own
-# user, and kpui-backend's (compose.matrix.yaml), which erases an account's Matrix user with the
+# user, and kpui-backend's (compose.yaml), which erases an account's Matrix user with the
 # account and needs to be an admin for that.
 [global.admin]
 server_user_localpart = "_homeserver"

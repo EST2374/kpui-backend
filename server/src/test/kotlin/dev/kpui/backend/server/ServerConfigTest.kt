@@ -32,6 +32,13 @@ class ServerConfigTest {
     }
 
     @Test
+    fun theAddressForTheAppsIsLocalhostUntilOneIsSet() {
+        assertEquals("http://localhost:8080", ServerConfig.load(CommandLine(), environment = emptyMap()).publicUrl)
+        assertEquals("https://kpui.example.org", ServerConfig.load(CommandLine(), environment = mapOf("KPUI_PUBLIC_URL" to "https://kpui.example.org/")).publicUrl)
+        assertFailsWith<IllegalArgumentException> { ServerConfig.load(CommandLine(), environment = mapOf("KPUI_PUBLIC_URL" to "kpui.example.org")) }
+    }
+
+    @Test
     fun developmentListensOnLocalhostOnly() {
         assertEquals("127.0.0.1", ServerConfig.load(CommandLine(dev = true), environment = emptyMap()).host)
     }

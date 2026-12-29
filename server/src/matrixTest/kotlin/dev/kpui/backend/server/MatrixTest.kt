@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
 
 /**
  * The real homeserver with the configuration that is deployed (`deploy/matrix/tuwunel.toml` and
- * the image of `deploy/compose.matrix.yaml`), and this server beside it: people sign in there
+ * the image of `deploy/compose.yaml`), and this server beside it: people sign in there
  * with their accounts here, talk to each other, and are erased there with their accounts. Not
  * part of `verify`, since it needs Docker and pulls an image: `./gradlew :server:matrixTest`.
  */
@@ -48,7 +48,7 @@ class MatrixTest {
     private val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
 
     /** The deployed image, so that raising its version there is what this test tests. */
-    private val image = File(System.getProperty("kpui.deploy"), "compose.matrix.yaml").readLines()
+    private val image = File(System.getProperty("kpui.deploy"), "compose.yaml").readLines()
         .first { "image: jevolk/tuwunel" in it }.substringAfter("image: ").trim()
 
     private val homeserver: GenericContainer<*> = GenericContainer(image)

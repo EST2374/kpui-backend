@@ -1,19 +1,28 @@
-# The server for development and small installations, with SQLite in a volume:
-#   docker compose -f deploy/compose.yaml up --build
-# With PostgreSQL instead, add the second file:
-#   docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml up --build
-# The port is bound to localhost only: in a real installation a reverse proxy with TLS sits in
-# front (the deployment guide of roadmap B5).
+# An installation of kpui-backend: the server, and beside it what COMPOSE_PROFILES in .env names.
+#
+#   caddy      TLS for the domain, with certificates from Let's Encrypt
+#   postgres   PostgreSQL instead of SQLite
+#   s3         SeaweedFS, a small S3 server, for files and photos on another disk
+#   ntfy       a push server of your own for the phones (UnifiedPush)
+#   matrix     the homeserver of the chat app
+#
+# `kpui-backend setup` writes this file and .env into a directory (docs/DEPLOYMENT.md). Every
+# command is then `docker compose ...` in that directory. The server gets every KPUI_* variable of
+# .env, so that is the one place for settings; `kpui-backend --help` lists them. Without .env this
+# is the server alone, with SQLite, for this computer only.
+#
+# In the repository, compose.override.yaml beside this file builds the image from the sources.
 name: kpui-backend
 
 services:
   server:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    image: kpui-backend:dev
+    image: ${KPUI_IMAGE:-ghcr.io/est2374/kpui-backend:latest}
+    env_file:
+      - path: .env
+        required: false
     ports:
-      - "127.0.0.1:8080:8080"
+      # This computer only: a reverse proxy with TLS sits in front, Caddy below or your own.
+      - "127.0.0.1:${KPUI_PORT:-8080}:8080"
     volumes:
       - data:/data
     read_only: true
@@ -21,7 +30,175 @@ services:
       # The SQLite driver unpacks its native library here and loads it, so this one place in
       # the otherwise read-only container allows executing.
       - /tmp:exec,mode=1777
+    healthcheck:
+      # `docker compose up --wait` waits for it. The image has no curl, but bash can ask.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      s3-init:
+        condition: service_completed_successfully
+        required: false
     restart: unless-stopped
+
+  caddy:
+    profiles: [caddy]
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # A site nobody has a name for listens for a name that cannot exist.
+      KPUI_DOMAIN: ${KPUI_DOMAIN:-http://kpui.invalid}
+      KPUI_ACME_EMAIL: ${KPUI_ACME_EMAIL:-nobody@kpui.invalid}
+      KPUI_NTFY_DOMAIN: ${KPUI_NTFY_DOMAIN:-http://ntfy.invalid}
+      KPUI_MATRIX_DOMAIN: ${KPUI_MATRIX_DOMAIN:-http://matrix.invalid}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      default:
+        aliases:
+          # The homeserver, and the server when it checks itself, reach the domain without leaving
+          # the host, also at home, where the router may not let a connection out and back in.
+          - ${KPUI_DOMAIN:-kpui.invalid}
+    restart: unless-stopped
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: kpui
+      POSTGRES_USER: kpui
+      POSTGRES_PASSWORD: ${KPUI_DB_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kpui -d kpui"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  s3:
+    profiles: [s3]
+    image: chrislusf/seaweedfs:3.97
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        printf '{"identities":[{"name":"kpui","credentials":[{"accessKey":"kpui","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' "$$KPUI_S3_SECRET_KEY" > /tmp/s3.json
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024 -volume.max=0
+    environment:
+      KPUI_S3_SECRET_KEY: ${KPUI_S3_SECRET_KEY:-}
+    volumes:
+      - s3data:/data
+    restart: unless-stopped
+
+  # Makes the bucket once; ends when it exists.
+  s3-init:
+    profiles: [s3]
+    image: chrislusf/seaweedfs:3.97
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          out="$$(echo 's3.bucket.create -name kpui' | weed shell -master=s3:9333 -filer=s3:8888 2>&1)"
+          case "$$out" in *"created bucket"*|*"already exist"*) exit 0 ;; esac
+          sleep 2
+        done
+        echo "$$out"; exit 1
+    depends_on:
+      - s3
+
+  # The phones' distributor app (ntfy, from F-Droid) is pointed at it, and kpui-backend posts its
+  # content-free messages to the endpoints that app hands out.
+  ntfy:
+    profiles: [ntfy]
+    image: binwiederhier/ntfy:v2.38.4
+    command: serve
+    environment:
+      # The address the phones reach it at; the endpoints it hands out start with it.
+      NTFY_BASE_URL: https://${KPUI_NTFY_DOMAIN:-ntfy.invalid}
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      # Nobody reads or writes anything without an account, except that anyone may publish to
+      # UnifiedPush topics (`up` and a random name that only the device and kpui-backend know):
+      # that is how application servers deliver. Subscribing needs a user (ntfy user add).
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_AUTH_ACCESS: "*:up*:write-only"
+      # No web app: the server is a relay for the family's phones, not a service of its own.
+      NTFY_WEB_ROOT: disable
+      # ntfy logs no addresses or topics at this level (docs/PRIVACY.md, rule 4).
+      NTFY_LOG_LEVEL: warn
+    volumes:
+      - ntfy:/var/lib/ntfy
+    restart: unless-stopped
+
+  # People sign in there with their accounts here, and an account that is erased here is erased
+  # there. docs/DEPLOYMENT.md, "The Matrix homeserver", has the rest.
+  matrix:
+    profiles: [matrix]
+    # A new version comes with its release notes read and `./gradlew :server:matrixTest` green.
+    image: jevolk/tuwunel:v2.1.1
+    ports:
+      - "127.0.0.1:${KPUI_MATRIX_PORT:-8008}:8008"
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel.toml
+      TUWUNEL_SERVER_NAME: ${KPUI_CHAT_SERVER_NAME:-}
+      # kpui-backend as the one way to sign in. "matrix" is the homeserver's name there, and the
+      # id of this way to sign in here.
+      TUWUNEL_IDENTITY_PROVIDER__0__BRAND: kpui
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: ${KPUI_OIDC_CLIENT_ID:-matrix}
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: ${KPUI_OIDC_CLIENT_SECRET:-}
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: ${KPUI_OIDC_ISSUER:-}
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: ${KPUI_OIDC_REDIRECT_URIS:-}
+      # A name that is taken belongs to somebody else: refuse instead of handing it over
+      # (trusted) or making another one up (fallbacks). kpui-backend gives every account its own.
+      TUWUNEL_IDENTITY_PROVIDER__0__TRUSTED: "false"
+      TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false"
+      # kpui-backend as an application service without an address: the homeserver sends it
+      # nothing (so its own token is never used), and it may erase users.
+      TUWUNEL_APPSERVICE__KPUI__AS_TOKEN: ${KPUI_CHAT_TOKEN:-}
+      TUWUNEL_APPSERVICE__KPUI__HS_TOKEN: unused-${KPUI_CHAT_TOKEN:-}
+      TUWUNEL_APPSERVICE__KPUI__SENDER_LOCALPART: _kpui-backend
+      # Where the client's address is that limits apply to: behind a proxy
+      # `rightmost_x_forwarded_for`, as the proxy adds it at the end of that header.
+      TUWUNEL_HTTP__IP_SOURCE: ${KPUI_MATRIX_IP_SOURCE:-connect_info}
+    volumes:
+      - ./matrix/tuwunel.toml:/etc/tuwunel.toml:ro
+      - matrix:/var/lib/tuwunel
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # The homeserver's image has no shell; backup.sh and restore.sh reach its files with this one.
+  # Started only by them.
+  matrix-files:
+    profiles: [tools]
+    image: ${KPUI_IMAGE:-ghcr.io/est2374/kpui-backend:latest}
+    # The homeserver's files belong to root in its container.
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    network_mode: none
+    volumes:
+      - matrix:/var/lib/tuwunel
 
 volumes:
   data: {}
+  caddy_data: {}
+  caddy_config: {}
+  pgdata: {}
+  s3data: {}
+  ntfy: {}
+  matrix: {}

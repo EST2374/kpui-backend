@@ -5,6 +5,19 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- A server is set up with one command: `kpui-backend setup`, run from the image, asks for the domain
+  and the parts, checks DNS and the ports, and writes the Compose file and `.env` with every secret
+  generated. `kpui-backend admin first-account` then waits until the server is reachable and shows
+  what the app needs for the admin's account, as a QR code too (`docs/DEPLOYMENT.md`, "First start").
+- One Compose file instead of seven: `COMPOSE_PROFILES` in `.env` says what runs beside the server
+  (`caddy`, `postgres`, `s3`, `ntfy`, `matrix`), and the server takes all its settings from `.env`.
+  **To move an installation over:** the volumes keep their names, so stop it, let `setup` write the
+  files into an empty directory with the same parts, and put the old values into the new `.env`:
+  `KPUI_DB_PASSWORD` and `KPUI_S3_SECRET_KEY` as they were, `KPUI_MATRIX_SERVER_NAME` as
+  `KPUI_CHAT_SERVER_NAME`, `KPUI_MATRIX_SECRET` as `KPUI_OIDC_CLIENT_SECRET` and `KPUI_MATRIX_TOKEN`
+  as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
+  backup holds `.env`.
+- That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.

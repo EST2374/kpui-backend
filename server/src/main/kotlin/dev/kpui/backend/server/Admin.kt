@@ -15,7 +15,10 @@ import java.io.PrintStream
  */
 public object AdminCommand {
     /** Runs [args] (after `admin`); returns the process's exit code. */
-    public suspend fun run(services: Services, args: List<String>, input: BufferedReader, out: PrintStream, err: PrintStream): Int {
+    public suspend fun run(services: Services, args: List<String>, input: BufferedReader, out: PrintStream, err: PrintStream): Int =
+        run(services, args, input, out, err, FirstAccount("http://localhost:8080", draw = false))
+
+    internal suspend fun run(services: Services, args: List<String>, input: BufferedReader, out: PrintStream, err: PrintStream, firstAccount: FirstAccount): Int {
         val auth = services.auth
         val flags = args.filter { it.startsWith("--") }.toSet()
         val words = args.filterNot { it.startsWith("--") }
@@ -111,6 +114,13 @@ public object AdminCommand {
                 }
                 out.println(if (services.feedback.forgetContact(issue)) "Deleted the address left with #$issue" else "No address was left with #$issue")
                 0
+            }
+            "first-account" -> {
+                if (words.size != 1) {
+                    err.println("Usage: kpui-backend admin first-account")
+                    return 2
+                }
+                firstAccount.show(auth, out, err)
             }
             "invite" -> {
                 if (words.size != 1) {

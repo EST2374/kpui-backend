@@ -5,9 +5,8 @@ anywhere: a host in the EU, a domain, TLS, backups and updates. `docs/PRIVACY.md
 step is there; an operator who runs the server for people outside their own household also
 needs the texts and records listed at the end.
 
-The commands are run from a clone of this repository on the server. There is no published
-image yet (the first release comes with B17 on the roadmap, together with a single command
-that sets everything up), so the image is built there.
+"First start" below is three commands; what comes before says what they need, and everything after
+is for those who want more.
 
 To try the apps against a server of your own first, without a domain or Docker, see
 "On a laptop" at the end.
@@ -21,7 +20,7 @@ To try the apps against a server of your own first, without a domain or Docker, 
 - **Encryption at rest** for the disk or volume that holds `/var/lib/docker`: LUKS on a
   dedicated server, or the provider's encrypted volumes. Until end-to-end encryption (B12) the
   database holds the content of notes and tasks in plain text.
-- **Docker** with Compose v2 (`docker compose version`), git, and a firewall that lets only
+- **Docker** with Compose 2.24 or newer (`docker compose version`), and a firewall that lets only
   ports 22, 80 and 443 in.
 - **A domain** (or a subdomain) whose A and AAAA records point at the host, for example
   `kpui.example.org`.
@@ -44,8 +43,7 @@ The bytes of files and photos (blobs) are kept in the data volume by default
   `KPUI_S3_ACCESS_KEY` and `KPUI_S3_SECRET_KEY` (or `KPUI_S3_SECRET_KEY_FILE`) for the server.
   Set `KPUI_S3_PATH_STYLE=false` if the store wants `https://bucket.endpoint/` addresses. The
   provider then processes the files for you: it needs a data processing agreement (Art. 28).
-- **SeaweedFS beside the server**, on another disk: add `deploy/compose.s3.yaml` to every
-  command, and set `KPUI_S3_SECRET_KEY` in `deploy/.env`.
+- **SeaweedFS beside the server**, on another disk: `--s3` with the setup.
 
 Switching an installation from one store to the other means copying the blobs over
 (`<space id>/<two hex digits>/<hash>` on disk, `<space id>/<hash>` in the bucket). A file may
@@ -62,46 +60,52 @@ thumbnail from the server.
 
 ## First start
 
-1. Clone the repository and create `deploy/.env` (never committed; Compose reads it for
-   every file in `deploy/`):
+In a directory of its own on the host, for example `/srv/kpui`:
+
+1. Set it up. It asks for the domain and what should run beside the server, checks whether the
+   domain leads to this host and whether the ports are free, and writes `compose.yaml` and `.env`
+   with every secret generated:
 
    ```sh
-   git clone https://github.com/EST2374/kpui-backend.git && cd kpui-backend
-   cat > deploy/.env <<'ENV'
-   KPUI_DOMAIN=kpui.example.org
-   KPUI_ACME_EMAIL=you@example.org
-   # Only with PostgreSQL: a long random password, for example from `openssl rand -base64 32`.
-   KPUI_DB_PASSWORD=...
-   ENV
-   chmod 600 deploy/.env
+   docker run --rm -it --network host -u "$(id -u):$(id -g)" -v "$PWD:/setup" ghcr.io/est2374/kpui-backend setup
    ```
 
-2. Start the server behind Caddy, which fetches the certificate from Let's Encrypt and
-   redirects plain HTTP to HTTPS:
+   It starts nothing and does not get Docker's socket, which would make it root on the host.
+   `--network host` lets it see the host's addresses and ports. `setup --help` lists the options
+   that answer the questions beforehand.
+
+2. Start it. Caddy fetches the certificate from Let's Encrypt and redirects plain HTTP to HTTPS:
 
    ```sh
-   # SQLite
-   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build
-   # PostgreSQL
-   docker compose -f deploy/compose.yaml -f deploy/compose.postgres.yaml -f deploy/compose.caddy.yaml up -d --build
+   docker compose up -d --wait
    ```
 
-   Keep the same list of files for every later command; an alias saves typing it.
-
-3. Read the setup token from the log and register the first account, an admin, in the app
-   (or with `curl`, as `deploy/smoke-test.sh` does). The token is valid for 24 hours and is
-   replaced by a new one at every start until the first account exists.
+3. Make the first account, the admin's. This waits until the server answers at its domain, then
+   shows a text and a QR code with the server's address and a token; paste the text in a kpui app
+   (Sync, creating an account), or scan the code with the phone's camera and copy it from there.
+   The token is valid for 24 hours and once, and a new one is made at every start and by this
+   command until the first account exists:
 
    ```sh
-   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml logs server | grep -A1 "setup token"
+   docker compose exec server kpui-backend admin first-account
    ```
 
-4. Check from another machine: `curl https://kpui.example.org/readyz` answers
-   `{"status":"ok"}`, and `curl -I http://kpui.example.org/` redirects to HTTPS.
+   When it says that nothing answers, `docker compose logs caddy` has what Let's Encrypt found.
+
+**Until the first release** there is no image to fetch. Build it once from a clone of this
+repository, `docker build -f deploy/Dockerfile -t kpui-backend:dev .`, and write
+`kpui-backend:dev` for its name in the first command.
+
+`.env` says what runs (`COMPOSE_PROFILES`) and holds the settings and secrets; every later command is
+`docker compose ...` in that directory. Keep a copy of `.env` away from the host: a restored
+database is of no use without its secrets (`backup.sh` puts it into every backup).
+
+To check from another machine: `curl https://kpui.example.org/readyz` answers
+`{"status":"ok"}`, and `curl -I http://kpui.example.org/` redirects to HTTPS.
 
 Further accounts come from invites: an admin makes one in the app (Sync, "Invite someone") or in the
 live view, or on the server with
-`docker compose ... exec server /opt/kpui-backend/bin/kpui-backend admin invite`. The app and the live
+`docker compose exec server kpui-backend admin invite`. The app and the live
 view list the invites nobody used yet, and withdraw one that went to the wrong person.
 
 Someone who forgot their password gets a new one there with `admin reset-password <username>`,
@@ -110,13 +114,14 @@ server sends no mail.
 
 ### Another reverse proxy
 
-If the host already runs nginx, Traefik or another proxy, leave `compose.caddy.yaml` out and
-point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server). It must:
+If the host already runs nginx, Traefik or another proxy, answer no to the question about Caddy
+(or give `--own-proxy`) and point the proxy at `127.0.0.1:8080`, where the server is published
+(`KPUI_PORT` in `.env` changes the port). It must:
 
 - terminate TLS and redirect plain HTTP;
 - set `X-Forwarded-For` to the client's address (nginx: `proxy_set_header X-Forwarded-For
-  $remote_addr;`, not `$proxy_add_x_forwarded_for`), and the server must be told so with
-  `KPUI_HTTP_TRUST_FORWARDED_HEADERS=true`, or every client shares the proxy's sign-in limits;
+  $remote_addr;`, not `$proxy_add_x_forwarded_for`): the server takes the last address there for
+  its sign-in limits (`KPUI_HTTP_TRUST_FORWARDED_HEADERS`, which the setup turns on);
 - not buffer `/api/v1/events`, a stream of Server-Sent Events (nginx: `proxy_buffering off;`
   and a `proxy_read_timeout` of a few minutes);
 - allow request bodies of 64 MiB, the largest chunk of an upload (nginx:
@@ -127,8 +132,7 @@ point the proxy at `127.0.0.1:8080` (where `compose.yaml` publishes the server).
 
 People can add passkeys in the apps and then sign in with a fingerprint or the screen lock
 instead of the password. A passkey belongs to a domain, so the server needs to know its own:
-`compose.caddy.yaml` sets `KPUI_PASSKEYS_RP_ID` to `KPUI_DOMAIN`; behind another proxy, set it
-yourself. Without it passkeys are off, and the apps do not offer them. Changing the domain
+the setup writes it into `.env` as `KPUI_PASSKEYS_RP_ID`. Without it passkeys are off, and the apps do not offer them. Changing the domain
 later makes every passkey made before useless (passwords keep working).
 
 - `KPUI_PASSKEYS_ORIGINS`: web pages that may use the passkeys, comma-separated, when they
@@ -196,27 +200,16 @@ apps of others cannot use these accounts. The Compose files of the next section 
 
 ## The Matrix homeserver (chat)
 
-The chat app speaks Matrix. `deploy/compose.matrix.yaml` runs a homeserver for it beside the
+The chat app speaks Matrix. With the profile `matrix` a homeserver for it runs beside the
 server ([Tuwunel](https://github.com/matrix-construct/tuwunel), one small program with a
-database of its own; it took 40 MB of memory with one person on it), and
-`deploy/compose.matrix.caddy.yaml` serves it under a domain of its own. Add to `deploy/.env`:
+database of its own; it took 40 MB of memory with one person on it), under a domain of its own
+(`matrix.<domain>` unless you say otherwise, with DNS records like the server's). The setup asks for
+it. It also asks for the end of everybody's Matrix id, `@anna:example.org`, which can NEVER be
+changed: take the domain and not a machine's name.
 
-```sh
-# The end of everybody's Matrix id, @anna:example.org. It can NEVER be changed.
-KPUI_MATRIX_SERVER_NAME=example.org
-# Where the homeserver is reached, with DNS records like the server's.
-KPUI_MATRIX_DOMAIN=matrix.example.org
-# Two different random values, each from `openssl rand -hex 32`.
-KPUI_MATRIX_SECRET=...
-KPUI_MATRIX_TOKEN=...
-```
-
-and the two files, after the others, to every command:
-
-```sh
-docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml \
-  -f deploy/compose.matrix.yaml -f deploy/compose.matrix.caddy.yaml up -d --build
-```
+To add it to an installation that runs already, put `matrix` into `COMPOSE_PROFILES` and copy the
+section "The chat's homeserver" from the `.env` that a setup with the chat writes into an empty
+directory.
 
 - **Nobody has to make a Matrix account.** Whoever opens the chat app on a device that is signed
   in here gets one, named like the account. Registration and passwords are off at the
@@ -232,11 +225,11 @@ docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml \
   each time it was not.
 - **Another reverse proxy** than Caddy must pass on everything except `/_synapse/`, which is
   the homeserver's administration, and add the client's address to the end of
-  `X-Forwarded-For`; `compose.matrix.caddy.yaml` shows the settings that go with it.
+  `X-Forwarded-For` (`KPUI_MATRIX_IP_SOURCE` in `.env`).
 - **Push** for chat takes the way through a UnifiedPush server like the rest (section "Push to
   phones in the background"); ntfy is a Matrix push gateway too. The homeserver refuses gateways
   at private addresses. The chat app does not use this yet, so it has not been tried.
-- **A new version**: the image's version is fixed in `compose.matrix.yaml` and raised in this
+- **A new version**: the image's version is fixed in `compose.yaml` and raised in this
   repository after its tests (`./gradlew :server:matrixTest`). The homeserver converts its
   database by itself and cannot go back, so back up first.
 
@@ -271,17 +264,16 @@ public UnifiedPush server, such as ntfy.sh with the ntfy app from F-Droid.
 To keep these messages on your own server as well, run ntfy beside it:
 
 1. Add a second name for the host, for example `ntfy.kpui.example.org`, with the same A and
-   AAAA records, and put it into `deploy/.env` as `KPUI_NTFY_DOMAIN`.
-2. Add `deploy/compose.ntfy.yaml` to every command after `compose.caddy.yaml`. Caddy then
-   serves ntfy under that name with TLS, and the server may post to it even where the name
-   resolves to an address in your own network.
+   AAAA records.
+2. Say yes to the push server in the setup. In an installation that runs already, add `ntfy` to
+   `COMPOSE_PROFILES` in `.env`, `KPUI_NTFY_DOMAIN=ntfy.kpui.example.org` and
+   `KPUI_PUSH_ALLOWED_HOSTS=ntfy,ntfy.kpui.example.org`, which lets the server post to it even where
+   the name resolves to an address in your own network, and start it (`docker compose up -d`).
 3. Give each person an account there, which their phone's ntfy app signs in with:
 
    ```sh
-   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml -f deploy/compose.ntfy.yaml \
-     exec ntfy ntfy user add alice
-   docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml -f deploy/compose.ntfy.yaml \
-     exec ntfy ntfy access alice 'up*' read-write
+   docker compose exec ntfy ntfy user add alice
+   docker compose exec ntfy ntfy access alice 'up*' read-write
    ```
 
 4. In the ntfy app, set your ntfy address as the default server and sign in; the kpui apps
@@ -297,8 +289,8 @@ the database, so a restored backup keeps the phones' registrations working.
 ## Settings
 
 The defaults are in `server/src/main/resources/kpui-defaults.conf`; `KPUI_*` variables
-override them (the list is in `kpui-backend --help`). Put them under `environment:` of the
-`server` service in a Compose file of your own, passed after the others. The retention periods
+override them (the list is in `docker compose exec server kpui-backend --help`). Put them into
+`.env` and run `docker compose up -d`: the server gets every setting named there. The retention periods
 of `docs/PRIVACY.md` rule 7 are `KPUI_RETENTION_TOMBSTONES`, `KPUI_RETENTION_MUTATION_RESULTS`,
 `KPUI_RETENTION_EXPIRED` and `KPUI_RETENTION_UNREFERENCED_BLOBS` (durations such as `90d`);
 the job that applies them runs at start and then daily.
@@ -317,16 +309,17 @@ and in `/etc/systemd/journald.conf`, `MaxRetentionSec=14day`, then restart `dock
 
 ## Backups
 
-(A server on SQLite with the file store can also back itself up every day, into a folder on the same
-host: `KPUI_BACKUPS=true`, see "On a laptop". It replaces nothing below, as it leaves the host only
-if you copy it.)
+A server on SQLite with the file store backs itself up every day, into its data volume
+(`KPUI_BACKUPS=true`, which the setup writes; "On a laptop" says what it keeps). That helps against
+mistakes, not against a broken disk or a lost host, so it replaces nothing below.
 
-`deploy/backup.sh` writes a consistent backup of the running installation into a new
+`backup.sh`, beside `compose.yaml`, writes a consistent backup of the running installation into a new
 directory: SQLite through the server's own copy (`admin backup`), PostgreSQL through
 `pg_dump`, then the blobs of the file store as `blobs.tar`. Blobs are named by their content
 and deleted only a week after nothing refers to them, so the copy taken after the database
-holds every blob the database names. With `compose.matrix.yaml` among the files, the homeserver's
-database and files follow as `matrix.tar`, taken while it runs. The script does not keep old backups; copy them off the host and
+holds every blob the database names. With the chat, the homeserver's
+database and files follow as `matrix.tar`, taken while it runs. `.env` with its secrets comes along as
+`env`, so whoever has a backup has everything. The script does not keep old backups; copy them off the host and
 let the copy age out after 30 days, as the privacy policy promises.
 
 Blobs in S3 are not in that directory. Back the bucket up on its own, at the same time (for
@@ -340,15 +333,13 @@ timer:
 ```sh
 #!/bin/sh
 set -e
-cd /srv/kpui-backend
 dir="/var/backups/kpui/$(date -u +%Y-%m-%dT%H%M)"
-deploy/backup.sh "$dir" compose.yaml compose.caddy.yaml
+/srv/kpui/backup.sh "$dir"
 restic backup "$dir"
 rm -rf "$dir"
 restic forget --keep-within 30d --prune
 ```
 
-The compose files after the directory are those of the installation, relative to `deploy/`.
 restic encrypts the repository with its own password (`RESTIC_PASSWORD_FILE`); keep that
 password somewhere other than the host. Try a restore on another machine once, and after
 every major update.
@@ -357,10 +348,14 @@ every major update.
 
 ```sh
 restic restore latest --target /tmp/restore
-deploy/restore.sh /tmp/restore/var/backups/kpui/<date> compose.yaml compose.caddy.yaml
+/srv/kpui/restore.sh /tmp/restore/var/backups/kpui/<date>
 ```
 
-`deploy/restore.sh` stops the server, replaces the database, renews the server's epoch
+On a new host, first make the installation's directory with the setup, and put the backup's `env` in
+place of its `.env`: it has the secrets that the restored databases know. Do that before the first
+start, since PostgreSQL keeps the password it was first started with.
+
+`restore.sh` stops the server, replaces the database, renews the server's epoch
 (`admin renew-epoch`) and starts it again. The epoch tells every device that the server went
 back in time: each one resyncs in full on its next pull and sends again what the server lost,
 instead of trusting sync tokens that point past the restored data. The apps do so from contract
@@ -374,16 +369,20 @@ sign in again.
 ## Updates
 
 ```sh
-cd /srv/kpui-backend
-deploy/backup.sh /var/backups/kpui/before-update compose.yaml compose.caddy.yaml
-git pull
-docker compose -f deploy/compose.yaml -f deploy/compose.caddy.yaml up -d --build
+cd /srv/kpui
+./backup.sh /var/backups/kpui/before-update
+docker pull ghcr.io/est2374/kpui-backend
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/setup" ghcr.io/est2374/kpui-backend setup
+docker compose up -d --wait
 ```
+
+In a directory with an installation, `setup` asks nothing: it writes the files of the new version and
+its name into `.env`, and keeps every setting and secret.
 
 The server migrates the database at start (Flyway); a migration that fails leaves the server
 stopped and the database as it was, and the backup taken before is the way back. Read
 `CHANGELOG.md` before an update. Update the host itself (`unattended-upgrades` on Debian and
-Ubuntu) and pull new base images now and then (`docker compose ... pull`, then `up -d`).
+Ubuntu) and pull new base images now and then (`docker compose pull`, then `up -d`).
 
 ## Serving people outside your household
 

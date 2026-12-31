@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.core.FieldError
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.Validation
 import dev.kpui.backend.core.invalidRequest
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.db.Dialect
@@ -240,12 +241,13 @@ public class SyncEngine(
     }
 
     /**
-     * Makes the pushes to [spaceId] wait for each other until their transactions end, before
-     * they look at what is there. Otherwise two devices that change the same version of an
-     * entity at once would both find it unchanged, and the second would overwrite the first
-     * instead of getting a conflict. SQLite has one writer at a time anyway.
+     * Makes the pushes to [spaceId], and the changes of who its members are, wait for each other
+     * until their transactions end, before they look at what is there. Otherwise two devices that
+     * change the same version of an entity at once would both find it unchanged, and the second
+     * would overwrite the first instead of getting a conflict; and two changes of the members
+     * would both go by what was true before the other. SQLite has one writer at a time anyway.
      */
-    private fun lock(connection: Connection, spaceId: String) {
+    internal fun lock(connection: Connection, spaceId: String) {
         if (db.dialect == Dialect.POSTGRESQL) connection.queryOne("SELECT id FROM spaces WHERE id = ? FOR UPDATE", spaceId) { }
     }
 
@@ -375,6 +377,7 @@ public class SyncEngine(
             if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
             if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
             if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
+            if (m.keyId?.contains(Validation.NUL) == true) errors += FieldError("$at.key_id", "must not have a NUL character")
             m.blobRefs?.let { refs ->
                 if (refs.size > MAX_BLOB_REFS) errors += FieldError("$at.blob_refs", "must have at most $MAX_BLOB_REFS items")
                 if (refs.toSet().size != refs.size) errors += FieldError("$at.blob_refs", "must not repeat a blob")
@@ -437,6 +440,10 @@ public class SyncEngine(
      * a new owner.
      */
     public fun eraseSpacesOf(connection: Connection, accountId: UUID): List<String> {
+        // Two members erased at once would each leave the space to the other, and nobody would
+        // have it. In the order of the ids, so that the two never wait for each other in a circle.
+        connection.queryList("SELECT space_id FROM space_members WHERE account_id = ? ORDER BY space_id", accountId.toString()) { it.getString(1) }
+            .forEach { lock(connection, it) }
         // A shared space the account owns goes to the member who has been in it longest,
         // editors before viewers, so that it keeps an owner.
         val owned = connection.queryList(
@@ -456,9 +463,17 @@ public class SyncEngine(
                AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)""",
             accountId.toString(), accountId.toString(),
         ) { it.getString(1) }
-        // Entities and memberships go with their space (ON DELETE CASCADE).
-        alone.forEach { connection.update("DELETE FROM spaces WHERE id = ?", it) }
+        alone.forEach { deleteSpace(connection, it) }
         return alone
+    }
+
+    /**
+     * Inside the caller's transaction, deletes [spaceId]. Entities, references, blobs' rows,
+     * memberships and invitations go with it (ON DELETE CASCADE); its blobs' bytes afterwards.
+     */
+    internal fun deleteSpace(connection: Connection, spaceId: String) {
+        blobLinks.spaceDeleted(connection, spaceId)
+        connection.update("DELETE FROM spaces WHERE id = ?", spaceId)
     }
 
     // ---- retention ----

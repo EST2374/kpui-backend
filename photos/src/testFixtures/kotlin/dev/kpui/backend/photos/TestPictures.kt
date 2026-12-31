@@ -28,7 +28,7 @@ data class TestExif(
     val littleEndian: Boolean = false,
 )
 
-/** Pictures for tests: JPEGs with an EXIF block written here, plain PNGs, TIFFs and a WBMP. */
+/** Pictures for tests: JPEGs with an EXIF block written here, plain PNGs, BMPs, TIFFs and a WBMP. */
 object TestPictures {
     /**
      * A [width] × [height] JPEG, red in its top-left quarter and blue elsewhere (so a test can
@@ -54,8 +54,47 @@ object TestPictures {
     /** A PNG with transparency, marked like [jpeg]. */
     fun png(width: Int, height: Int): ByteArray = encode(marked(width, height, BufferedImage.TYPE_INT_ARGB), "png")
 
-    /** A TIFF marked like [jpeg], in strips of [rowsPerStrip] rows; all rows in one strip by default. */
-    fun tiffPicture(width: Int, height: Int, rowsPerStrip: Int = height): ByteArray {
+    /** A BMP marked like [jpeg]. */
+    fun bmp(width: Int, height: Int): ByteArray = encode(marked(width, height, BufferedImage.TYPE_INT_RGB), "bmp")
+
+    /** A BMP that says it is [width] × [height] and holds the file [picture]: a JPEG ([compression] 4) or a PNG (5). */
+    fun bmpAround(picture: ByteArray, width: Int, height: Int, compression: Int): ByteArray =
+        ByteBuffer.allocate(54 + picture.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("BM".toByteArray()).putInt(capacity()).putInt(0).putInt(54)
+            putInt(40).putInt(width).putInt(height).putShort(1).putShort(24).putInt(compression).putInt(picture.size)
+            repeat(4) { putInt(0) }
+            put(picture)
+        }.array()
+
+    /** A TIFF that says it is [width] × [height], and whose only strip is the file [jpeg] ([compression] 7, or 6 for the old form). */
+    fun tiffAround(jpeg: ByteArray, width: Int, height: Int, compression: Int): ByteArray {
+        val fields = 10
+        val bits = 8 + 2 + fields * 12 + 4
+        return ByteBuffer.allocate(bits + 6 + jpeg.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            fun short(tag: Int, value: Int) = putShort(tag.toShort()).putShort(3).putInt(1).putShort(value.toShort()).putShort(0)
+            fun long(tag: Int, value: Int) = putShort(tag.toShort()).putShort(4).putInt(1).putInt(value)
+            put("II".toByteArray()).putShort(42).putInt(8).putShort(fields.toShort())
+            short(256, width)
+            short(257, height)
+            putShort(258).putShort(3).putInt(3).putInt(bits) // three samples of eight bits, listed behind the fields
+            short(259, compression)
+            short(262, 2) // RGB
+            long(273, bits + 6)
+            short(277, 3)
+            short(278, height)
+            long(279, jpeg.size)
+            short(284, 1)
+            putInt(0)
+            repeat(3) { putShort(8) }
+            put(jpeg)
+        }.array()
+    }
+
+    /**
+     * A TIFF marked like [jpeg], in strips of [rowsPerStrip] rows; all rows in one strip by default.
+     * [compression] is ImageIO's name for one, such as `LZW`; null for none.
+     */
+    fun tiffPicture(width: Int, height: Int, rowsPerStrip: Int = height, compression: String? = null): ByteArray {
         val writer = ImageIO.getImageWritersByFormatName("tiff").next()
         val out = ByteArrayOutputStream()
         try {
@@ -65,6 +104,10 @@ object TestPictures {
                 param.tilingMode = ImageWriteParam.MODE_EXPLICIT
                 // A "tile" as wide as the picture is written as a strip.
                 param.setTiling(width, rowsPerStrip, 0, 0)
+                if (compression != null) {
+                    param.compressionMode = ImageWriteParam.MODE_EXPLICIT
+                    param.compressionType = compression
+                }
                 writer.write(null, IIOImage(marked(width, height, BufferedImage.TYPE_INT_RGB), null, null), param)
             }
         } finally {

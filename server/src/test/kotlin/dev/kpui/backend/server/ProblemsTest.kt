@@ -9,8 +9,10 @@ import dev.kpui.backend.auth.Passwords
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.testing.TestDatabases
+import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -28,6 +30,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,6 +78,51 @@ class ProblemsTest {
         // A body that is too large is still told apart.
         val large = plainClient.post("/api/v1/auth/login") { contentType(ContentType.Application.Json); setBody("\"" + "a".repeat(200_000) + "\"") }
         assertEquals(HttpStatusCode.PayloadTooLarge, large.status)
+    }
+
+    /** PostgreSQL stores no such text, and SQLite would: both refuse it before the database sees it. */
+    @Test
+    fun aTextWithANulCharacterIsRefused() = serverTest {
+        val nul = """a\u0000b"""
+        val device = """{"name":"Phone","platform":"android"}"""
+        val unnamed = """{"name":"$nul","platform":"android"}"""
+        suspend fun refuses(field: String, response: HttpResponse) {
+            assertEquals(HttpStatusCode.BadRequest, response.status, field)
+            val problem = response.problem()
+            assertEquals(ProblemCodes.REQUEST_INVALID, problem.code)
+            assertEquals(listOf(field), problem.errors?.map { it.field })
+        }
+
+        // Without signing in.
+        suspend fun post(path: String, body: String, token: String? = null) = client.post("/api/v1$path") {
+            token?.let { bearerAuth(it) }
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        refuses("username", post("/auth/login", """{"username":"$nul","password":"a-password","device":$device}"""))
+        refuses("device.name", post("/auth/login", """{"username":"alice","password":"a-password","device":$unnamed}"""))
+        refuses("display_name", post("/auth/register", """{"invite_token":"x","username":"eve","display_name":"$nul","password":"long-enough-password","device":$device}"""))
+        refuses("device.name", post("/auth/link", """{"code":"x","device":$unnamed}"""))
+
+        // And with it.
+        services.auth.createAccount("alice", "Alice", "alice-password", "member")
+        val session = services.auth.login("alice", "alice-password", DeviceInfo("Phone", "android"))
+        val (token, space) = session.accessToken to session.account.personalSpaceId
+        refuses("name", post("/spaces", """{"name":"$nul"}""", token))
+        refuses("name", post("/tokens", """{"name":"$nul","scopes":["sync:read"],"expires_in_days":1,"password":"alice-password"}""", token))
+        val renamed = client.patch("/api/v1/devices/${session.device.id}") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"$nul"}""")
+        }
+        refuses("name", renamed)
+        val mutation = """{"mutation_id":"${UUID.randomUUID()}","space_id":"$space","collection":"notes","id":"${UUID.randomUUID()}","op":"put","payload_format":"e2ee-v1","key_id":"$nul","payload":"eA"}"""
+        refuses("mutations[0].key_id", post("/sync/push", """{"mutations":[$mutation]}""", token))
+        assertEquals(HttpStatusCode.NotFound, post("/spaces/$space/keys/a%00b/envelopes", """{"envelopes":[]}""", token).status, "no key has such an id")
+
+        // Inside of a payload, which is stored as JSON, it is content like any other.
+        val note = """{"mutation_id":"${UUID.randomUUID()}","space_id":"$space","collection":"notes","id":"${UUID.randomUUID()}","op":"put","payload":{"title":"$nul","body":""}}"""
+        assertTrue("\"applied\"" in post("/sync/push", """{"mutations":[$note]}""", token).bodyAsText())
     }
 
     @Test

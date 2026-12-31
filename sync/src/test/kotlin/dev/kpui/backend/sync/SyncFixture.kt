@@ -69,6 +69,8 @@ class TestBlobLinks : BlobLinks {
     override fun unlinked(connection: Connection, spaceId: String, hashes: Collection<String>, now: Long) {
         hashes.forEach { links.merge(it, -1, Int::plus) }
     }
+
+    override fun spaceDeleted(connection: Connection, spaceId: String) {}
 }
 
 /** A device as the engine sees it: its principal and its account's personal space. */

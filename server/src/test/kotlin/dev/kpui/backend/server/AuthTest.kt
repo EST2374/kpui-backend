@@ -11,6 +11,7 @@ import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.auth.Tokens
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
+import dev.kpui.backend.db.queryList
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -30,6 +31,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -330,6 +332,25 @@ class AuthTest {
     }
 
     @Test
+    fun aRefreshIsKeptAsItsDayAndForAsLongAsATokenIsValid() = serverTest {
+        val session = signIn()
+        suspend fun days() = db.read { connection -> connection.queryList("SELECT used_at FROM used_refresh_tokens") { it.getLong(1) } }
+        clock.advance(Duration.ofHours(1))
+        val at = clock.instant()
+        post("/api/v1/auth/refresh", """{"refresh_token":"${session.refreshToken}"}""")
+        val midnight = at.truncatedTo(ChronoUnit.DAYS)
+        assertNotEquals(midnight, at, "the test's clock does not stand at midnight")
+        assertEquals(listOf(midnight.toEpochMilli()), days())
+
+        clock.advance(Duration.ofDays(90))
+        services.auth.purgeExpired(clock.instant().minus(Duration.ofDays(365)))
+        assertEquals(1, days().size, "90 days later to the hour a copy would still be noticed")
+        clock.advance(Duration.ofDays(1))
+        services.auth.purgeExpired(clock.instant().minus(Duration.ofDays(365)))
+        assertEquals(emptyList(), days())
+    }
+
+    @Test
     fun aRefreshTokenExpires() = serverTest {
         val session = signIn()
         clock.advance(Duration.ofDays(91))
@@ -437,6 +458,25 @@ class AuthTest {
         clock.advance(Duration.ofSeconds(2))
         assertEquals(HttpStatusCode.OK, login("alice", "alice-password").status)
         assertEquals(HttpStatusCode.Unauthorized, login("alice", "guess-9").status, "a success starts over")
+    }
+
+    @Test
+    fun guessesAtTheSameMomentAreLimitedLikeOnesAfterEachOther() = serverTest {
+        val session = signIn()
+        suspend fun atOnce(guess: suspend (Int) -> HttpResponse) =
+            coroutineScope { List(100) { async(Dispatchers.IO) { guess(it).status } }.awaitAll() }.groupingBy { it }.eachCount()
+
+        val logins = atOnce { login("alice", "guess-$it") }
+        assertEquals(setOf(HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests), logins.keys)
+        assertTrue(logins.getValue(HttpStatusCode.Unauthorized) <= 6, "$logins")
+
+        // The routes that ask for the password again share the count of the account.
+        clock.advance(Duration.ofMinutes(16))
+        val changes = atOnce { changePassword(session, "guess-$it", "another-long-password") }
+        assertEquals(setOf(HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests), changes.keys)
+        assertTrue(changes.getValue(HttpStatusCode.Forbidden) <= 6, "$changes")
+        login("alice", "one-more-guess")
+        assertEquals(HttpStatusCode.TooManyRequests, login("alice", "alice-password").status)
     }
 
     @Test

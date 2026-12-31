@@ -114,8 +114,10 @@ own repository when the phone gets to it; a server at home is updated when its o
   last seen; any device can revoke another (`DELETE /api/v1/devices/{id}`).
 - **Rate limits** (`auth/RateLimits.kt`): sign-in per username and per client address,
   registration and refresh per client address, each with growing delays after a few free
-  failures; the sync routes per session. An IPv6 address counts by its first 64 bits, the network
-  of one customer. Addresses are kept in memory for the window only,
+  failures; the sync routes per session. An attempt counts from its beginning, not only once it
+  has failed, so attempts sent at the same moment are limited like ones sent one after the other.
+  An IPv6 address counts by its first 64 bits, the network of one customer. Addresses are kept in
+  memory for the window only,
   never stored or logged. Behind a reverse proxy, `kpui.http.trust-forwarded-headers` makes the
   limits use the address the proxy appends to `X-Forwarded-For`.
 - **The first account** comes from a setup token that the server prints at every start while
@@ -269,6 +271,9 @@ each other.
   space the device reads changes and the device has no open stream. On Linux the stream itself
   is enough.
 - Messages never carry content, so neither the push distributor nor a log ever sees it.
+- A device names its push server itself, so the server sets the limits of the whole exchange: 15
+  seconds and 64 KiB of answer. No thread waits for it, and the name look-ups have threads of
+  their own (`push/PushSender.kt`).
 
 ### Shared spaces
 
@@ -288,7 +293,10 @@ wrote them. A personal space is never shared, left or deleted.
   joined is pulled from its first change on (the space is new to the client, so its cursor
   starts at 0), and one it left is no longer pulled. Deleting a space removes its entities,
   references, blobs' rows, memberships and invitations in one transaction (foreign keys with
-  cascades), then its blobs from the store.
+  cascades), then its blobs from the store. The same transaction notes the space in
+  `erased_spaces`, and the note goes once the store has deleted the bytes: a store that does not
+  answer, a server that stops in between or an upload that is just ending leaves the note, and
+  the retention job works it off. Erasing an account deletes its spaces the same way.
 - **Events.** Every membership change (joining, leaving, removal, a new role, renaming,
   deletion) sends `event: spaces` with the space's id on the events streams of the accounts it
   concerns, which list their spaces again. The stream also reads the account's spaces again
@@ -372,7 +380,8 @@ things are; that is stated in the privacy page.
   (and answers "complete" if the space has the blob), `PATCH` appends at `Upload-Offset` (64
   MiB at most per request), `GET` tells the offset after a lost connection, and the last byte
   triggers the hash check. Bytes in progress are a file whose length is the offset, so a chunk
-  cut off midway keeps what arrived. Downloads support one range and are cached forever by
+  cut off midway keeps what arrived. A request that brings no bytes for a minute is ended the
+  same way; until then it holds neither a thread nor a lock. Downloads support one range and are cached forever by
   their `ETag`, the hash.
 - Entities refer to blobs in `blob_refs`, outside the payload, so the server knows references
   even when it cannot read payloads. A push naming a blob the space does not have is rejected
@@ -441,7 +450,9 @@ things are; that is stated in the privacy page.
   bytes a pixel: a file of 1.5 MB claiming 250 megapixels took 750 MB), a TIFF whose strips
   or tiles decode to more than 64 MiB each, and anything above 256 MiB or 250 megapixels. A
   JPEG whose frame the server cannot find counts as progressive. Only the five formats are
-  read; ImageIO's WBMP reader, which has no signature to go by, is left out. At most two
+  read; ImageIO's WBMP reader, which has no signature to go by, is left out. A BMP or TIFF that
+  wraps a JPEG or PNG is not read (`photos.unsupported`): ImageIO would decode the inner picture,
+  whose size and kind the outer file does not tell. At most two
   pictures decode at once. The limits are settings (`kpui.photos`, `KPUI_PHOTOS_*`).
 - **Places** are personal data. They stay in the user's space; a copy in a shared album leaves
   the place out of the payload and is made from a file whose EXIF place was removed, unless the

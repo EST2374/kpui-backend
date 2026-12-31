@@ -10,6 +10,8 @@ import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageReader
 import javax.imageio.ImageWriteParam
+import javax.imageio.plugins.tiff.BaselineTIFFTagSet
+import javax.imageio.plugins.tiff.TIFFDirectory
 import javax.imageio.stream.FileImageInputStream
 import javax.imageio.stream.ImageInputStream
 import javax.imageio.stream.MemoryCacheImageInputStream
@@ -57,7 +59,8 @@ public class Picture(
 )
 
 /**
- * Thumbnails with the JDK's ImageIO, which reads JPEG, PNG, GIF, BMP and TIFF. The picture is
+ * Thumbnails with the JDK's ImageIO, which reads JPEG, PNG, GIF, BMP and TIFF, the last two only
+ * when the pixels are their own and not another picture put inside. The picture is
  * read from its file, subsampled to at most twice the large size, so a 200-megapixel panorama
  * costs tens of megabytes rather than gigabytes ([PictureLimits] refuses the kinds that cannot be
  * read that way), then turned upright by its EXIF orientation and scaled down
@@ -81,6 +84,27 @@ public object Thumbnails {
     /** The formats read, by media type; ImageIO would also take WBMP, which has no signature to tell it by. */
     private val FORMATS = setOf("image/jpeg", "image/png", "image/gif", "image/bmp", "image/tiff")
 
+    /**
+     * The compressions of a BMP's own pixels: none, the two run-length encodings, and none with bit
+     * masks. The others (4 and 5) say that the file holds a whole JPEG or PNG.
+     */
+    private val BMP_COMPRESSIONS = 0L..3L
+
+    /**
+     * The compressions of a TIFF's own pixels. Not among them: JPEG, in its old and its new form,
+     * where each strip or tile is a whole JPEG file.
+     */
+    private val TIFF_COMPRESSIONS = setOf(
+        BaselineTIFFTagSet.COMPRESSION_NONE,
+        BaselineTIFFTagSet.COMPRESSION_CCITT_RLE,
+        BaselineTIFFTagSet.COMPRESSION_CCITT_T_4,
+        BaselineTIFFTagSet.COMPRESSION_CCITT_T_6,
+        BaselineTIFFTagSet.COMPRESSION_LZW,
+        BaselineTIFFTagSet.COMPRESSION_ZLIB,
+        BaselineTIFFTagSet.COMPRESSION_PACKBITS,
+        BaselineTIFFTagSet.COMPRESSION_DEFLATE,
+    )
+
     /** Reads the picture in [file] and makes both thumbnails, within [limits]. */
     public fun make(file: Path, limits: PictureLimits = PictureLimits()): Picture =
         // Seeks in the file itself, so the picture's bytes never sit in memory.
@@ -97,6 +121,8 @@ public object Thumbnails {
             input.seek(0)
             reader = ImageIO.getImageReaders(input).asSequence().firstOrNull { mediaTypeOf(it) in FORMATS }
                 ?: throw UnsupportedPictureException("Not a format the server reads.")
+            if (mediaTypeOf(reader) == "image/bmp" && bmpCompression(input) !in BMP_COMPRESSIONS) throw pictureInside("BMP")
+            input.seek(0)
             reader.input = input
             return read(reader, head, limits)
         } catch (e: PictureTooLargeException) {
@@ -120,6 +146,24 @@ public object Thumbnails {
     private fun mediaTypeOf(reader: ImageReader): String =
         reader.originatingProvider?.mimeTypes?.firstOrNull { it.startsWith("image/") && !it.startsWith("image/x-") } ?: "image/${reader.formatName.lowercase()}"
 
+    /** The compression field of the BMP in [input]; 0, none, for the oldest header, which has no such field. */
+    private fun bmpCompression(input: ImageInputStream): Long {
+        fun number(at: Long): Long {
+            input.seek(at)
+            // Least significant byte first; read here, since the stream's byte order is the reader's to set.
+            return (0 until 4).fold(0L) { value, i -> value or (input.readUnsignedByte().toLong() shl (8 * i)) }
+        }
+        return if (number(at = 14) == 12L) 0 else number(at = 30)
+    }
+
+    /**
+     * Refuses a [format] file that wraps another picture. ImageIO reads the inner one by what that
+     * says of its own size and kind, which may be anything whatever the outer file says, so
+     * [PictureLimits] would be checked against the wrong picture. Such files are rare, and the
+     * client makes the thumbnails of what the server does not read.
+     */
+    private fun pictureInside(format: String) = UnsupportedPictureException("A $format with another picture inside is not read.")
+
     private fun read(reader: ImageReader, head: JpegHead?, limits: PictureLimits): Picture {
         val width = reader.getWidth(0)
         val height = reader.getHeight(0)
@@ -130,6 +174,8 @@ public object Thumbnails {
             throw PictureTooLargeException(pixels, "The picture is a progressive JPEG of $pixels pixels; the server reads at most ${limits.maxProgressivePixels} of those.")
         }
         if (mediaType == "image/tiff") {
+            val compression = TIFFDirectory.createFromMetadata(reader.getImageMetadata(0)).getTIFFField(BaselineTIFFTagSet.TAG_COMPRESSION)?.getAsInt(0)
+            if (compression != null && compression !in TIFF_COMPRESSIONS) throw pictureInside("TIFF")
             // Strips count as tiles as wide as the picture. Four bytes a pixel when the reader cannot say.
             val bytesPerPixel = reader.getRawImageType(0)?.sampleModel?.let { model -> (0 until model.numBands).sumOf { (model.getSampleSize(it) + 7) / 8 } } ?: 4
             val tileBytes = reader.getTileWidth(0).toLong() * reader.getTileHeight(0) * bytesPerPixel

@@ -205,6 +205,23 @@ class CardDavTest : DavFixture("addressbooks", CARD, "text/vcard", "Contacts", "
     }
 
     @Test
+    fun noAddressHasANulCharacter() = serverTest {
+        val dav = dav()
+        val book = dav.book()
+        assertEquals(HttpStatusCode.BadRequest, dav.send("GET", "${book}a%00b.vcf").status)
+        assertEquals(HttpStatusCode.BadRequest, dav.send("DELETE", "${book}a%00b.vcf").status)
+        assertEquals(HttpStatusCode.BadRequest, dav.send("PROPFIND", "${dav.home}a%00b/", null, "Depth" to "0").status)
+        assertEquals(HttpStatusCode.BadRequest, dav.put("${book}a%00b.vcf", vcard("anna", "Anna")).status)
+        // Among the addresses of a report, it is one where nothing is.
+        val report = dav.send(
+            "REPORT", book,
+            """<C:addressbook-multiget xmlns="DAV:" xmlns:C="$CARD"><prop><getetag/></prop><href>${book}a%00b.vcf</href></C:addressbook-multiget>""",
+        )
+        assertEquals(HttpStatusCode.MultiStatus, report.status)
+        assertTrue("404" in report.bodyAsText())
+    }
+
+    @Test
     fun whatCannotBeStoredIsRefusedWithItsReason() = serverTest {
         val dav = dav()
         val book = dav.book()

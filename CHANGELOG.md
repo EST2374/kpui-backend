@@ -22,7 +22,12 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `KPUI_CHAT_SERVER_NAME`, `KPUI_MATRIX_SECRET` as `KPUI_OIDC_CLIENT_SECRET` and `KPUI_MATRIX_TOKEN`
   as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
   backup holds `.env`.
+- A push server that does not end its answer holds nothing up any more: sending a message ends after
+  15 seconds or 64 KiB of answer, whichever comes first, counts as failed and is tried again later.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
+- An upload that stops sending ends after a minute with 400 `request.invalid` and keeps what arrived,
+  and holds up neither other uploads nor anything else while it waits. The database has threads of
+  its own, so work that waits for files, S3 or other servers never keeps a request from it.
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.

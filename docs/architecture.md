@@ -269,6 +269,9 @@ each other.
   space the device reads changes and the device has no open stream. On Linux the stream itself
   is enough.
 - Messages never carry content, so neither the push distributor nor a log ever sees it.
+- A device names its push server itself, so the server sets the limits of the whole exchange: 15
+  seconds and 64 KiB of answer. No thread waits for it, and the name look-ups have threads of
+  their own (`push/PushSender.kt`).
 
 ### Shared spaces
 
@@ -372,7 +375,8 @@ things are; that is stated in the privacy page.
   (and answers "complete" if the space has the blob), `PATCH` appends at `Upload-Offset` (64
   MiB at most per request), `GET` tells the offset after a lost connection, and the last byte
   triggers the hash check. Bytes in progress are a file whose length is the offset, so a chunk
-  cut off midway keeps what arrived. Downloads support one range and are cached forever by
+  cut off midway keeps what arrived. A request that brings no bytes for a minute is ended the
+  same way; until then it holds neither a thread nor a lock. Downloads support one range and are cached forever by
   their `ETag`, the hash.
 - Entities refer to blobs in `blob_refs`, outside the payload, so the server knows references
   even when it cannot read payloads. A push naming a blob the space does not have is rejected

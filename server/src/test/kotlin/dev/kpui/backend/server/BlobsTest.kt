@@ -1,9 +1,13 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.DeviceInfo
+import dev.kpui.backend.auth.Passwords
+import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.blobs.BlobCodes
 import dev.kpui.backend.blobs.BlobsConfig
+import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.Storage
 import dev.kpui.backend.blobs.Upload
 import dev.kpui.backend.core.Problem
@@ -11,6 +15,7 @@ import dev.kpui.backend.sync.ChangeBatch
 import dev.kpui.backend.sync.MutationResult
 import dev.kpui.backend.sync.PushResponse
 import dev.kpui.backend.sync.SyncCodes
+import dev.kpui.backend.testing.TestDatabases
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -26,7 +31,12 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
 import java.time.Duration
@@ -175,6 +185,52 @@ class BlobsTest {
         val whole = download(alice, hash)
         assertEquals(HttpStatusCode.OK, whole.status)
         assertEquals(0, whole.bodyAsBytes().size)
+    }
+
+    @Test
+    fun anUploadThatStallsIsAnsweredWhileItsBodyIsStillOpen() = TestDatabases.open().use { db ->
+        val services = Services(
+            db, passwords = Passwords.forTests(), blobStore = FileBlobStore(Files.createTempDirectory("kpui-blobs")),
+            uploadsDir = Files.createTempDirectory("kpui-uploads"), blobsConfig = BlobsConfig(uploadIdle = Duration.ofSeconds(1)),
+        )
+        val (token, principal, id) = runBlocking {
+            services.auth.createAccount("alice", "Alice", "alice-password", Roles.MEMBER)
+            val session = services.auth.login("alice", "alice-password", DeviceInfo("Phone", "android"))
+            val principal = Principal(UUID.fromString(session.account.id), UUID.fromString(session.device.id))
+            Triple(session.accessToken, principal, services.blobs.createUpload(principal, session.account.personalSpaceId, sha256(ByteArray(100_000)), 100_000).first.id!!)
+        }
+        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val server = httpServer(services, "127.0.0.1", port, homeNetwork = null).start()
+        try {
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                socket.getOutputStream().write(
+                    ("PATCH /api/v1/uploads/$id HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nUpload-Offset: 0\r\n" +
+                        "Content-Type: application/offset+octet-stream\r\nContent-Length: 100000\r\n\r\n").toByteArray() + ByteArray(50_000),
+                )
+                val answer = StringBuilder()
+                while ("request.invalid" !in answer) {
+                    val byte = socket.getInputStream().read()
+                    if (byte < 0) break
+                    answer.append(byte.toChar())
+                }
+                assertTrue(answer.startsWith("HTTP/1.1 400 "), "$answer")
+                assertTrue("request.invalid" in answer, "$answer")
+                assertTrue("connection: close" in answer.toString().lowercase(), "the client sends nothing else here: $answer")
+            }
+            assertEquals(50_000, runBlocking { services.blobs.upload(principal, id).offset }, "what arrived is kept")
+            // A chunk over the limit is refused before any of it is read.
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                socket.getOutputStream().write(
+                    ("PATCH /api/v1/uploads/$id HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nUpload-Offset: 50000\r\n" +
+                        "Content-Type: application/offset+octet-stream\r\nContent-Length: ${64L * 1024 * 1024 + 1}\r\n\r\n").toByteArray(),
+                )
+                assertEquals("HTTP/1.1 413 ", String(socket.getInputStream().readNBytes(13)))
+            }
+        } finally {
+            server.stop(0, 1_000)
+        }
     }
 
     @Test

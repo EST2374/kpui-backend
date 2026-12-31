@@ -268,6 +268,9 @@ each other.
   space the device reads changes and the device has no open stream. On Linux the stream itself
   is enough.
 - Messages never carry content, so neither the push distributor nor a log ever sees it.
+- A device names its push server itself, so the server sets the limits of the whole exchange: 15
+  seconds and 64 KiB of answer. No thread waits for it, and the name look-ups have threads of
+  their own (`push/PushSender.kt`).
 
 ### Shared spaces
 

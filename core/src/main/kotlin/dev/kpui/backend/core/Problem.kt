@@ -93,10 +93,19 @@ public class Validation {
         if (!ok) errors += FieldError(field, message())
     }
 
-    /** Checks that [value] has between [min] and [max] characters. */
+    /**
+     * Checks that [value] has between [min] and [max] characters, none of them NUL (U+0000): that
+     * is no part of any text, and PostgreSQL has no place for it, where SQLite would store it.
+     */
     public fun length(field: String, value: String, min: Int, max: Int) {
+        check(field, NUL !in value) { "must not have a NUL character" }
         check(field, value.length in min..max) {
             if (min == max) "must have $min characters" else "must have between $min and $max characters"
         }
+    }
+
+    public companion object {
+        /** The character no text that is stored or looked up may have; see [length]. */
+        public const val NUL: Char = '\u0000'
     }
 }

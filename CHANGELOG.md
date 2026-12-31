@@ -25,15 +25,26 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `KPUI_CHAT_SERVER_NAME`, `KPUI_MATRIX_SECRET` as `KPUI_OIDC_CLIENT_SECRET` and `KPUI_MATRIX_TOKEN`
   as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
   backup holds `.env`.
+- A push server that does not end its answer holds nothing up any more: sending a message ends after
+  15 seconds or 64 KiB of answer, whichever comes first, counts as failed and is tried again later.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
+- An upload that stops sending ends after a minute with 400 `request.invalid` and keeps what arrived,
+  and holds up neither other uploads nor anything else while it waits. The database has threads of
+  its own, so work that waits for files, S3 or other servers never keeps a request from it.
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.
+- A name with a NUL character in it (a username, a device, a space, a token) is answered with 400
+  `request.invalid`, on both databases. On PostgreSQL it was a 500 "Internal error" with a stack
+  trace in the log. The log no longer has PostgreSQL's detail of a failure, which quotes the row.
 - "Back up now" in the live view backs the server up at once, for example before an update or before
   tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
   `server.backup_failed`.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
+- The limits on failed sign-ins, registrations, device links and password confirmations hold also for
+  requests sent at the same moment: an attempt counts from its beginning, and once the free failures
+  are used up the attempts of an account or an address are checked one at a time.
 - One invite makes one account also when two people use it in the same moment (PostgreSQL only).
 - An app that goes away while it listens or downloads is no error in the log any more; its request
   is logged like every other one.

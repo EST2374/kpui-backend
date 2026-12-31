@@ -165,11 +165,13 @@ public fun rateLimited(retryAfterSeconds: Long): ProblemException = ProblemExcep
 )
 
 /**
- * The client's address, for rate limits only (never stored or logged). Behind a reverse proxy
+ * The client's address, of IPv6 its network ([networkOf]), for rate limits only (never stored or logged). Behind a reverse proxy
  * every request comes from the proxy, so with [trustForwarded] the address the proxy appended
  * to `X-Forwarded-For` is used: the last one, the only one a client cannot forge.
  */
-public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String {
+public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String = networkOf(peerAddress(trustForwarded))
+
+private fun ApplicationCall.peerAddress(trustForwarded: Boolean): String {
     if (trustForwarded) {
         request.headers[HttpHeaders.XForwardedFor]?.split(',')?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
     }

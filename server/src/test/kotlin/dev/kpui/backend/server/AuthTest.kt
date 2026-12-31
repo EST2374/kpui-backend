@@ -449,6 +449,10 @@ class AuthTest {
         repeat(11) { assertEquals(HttpStatusCode.Forbidden, register("198.51.100.1").status) }
         assertEquals(HttpStatusCode.TooManyRequests, register("198.51.100.1").status)
         assertEquals(HttpStatusCode.Forbidden, register("198.51.100.2").status, "another client is not affected")
+        // One customer has a whole /64 of IPv6 addresses.
+        repeat(11) { assertEquals(HttpStatusCode.Forbidden, register("2001:db8:0:1::${it + 1}").status) }
+        assertEquals(HttpStatusCode.TooManyRequests, register("2001:db8:0:1::ffff").status)
+        assertEquals(HttpStatusCode.Forbidden, register("2001:db8:0:2::1").status, "the next network is another client")
     }
 
     @Test

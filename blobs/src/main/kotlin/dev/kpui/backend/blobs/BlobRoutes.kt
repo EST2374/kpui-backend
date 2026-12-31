@@ -13,6 +13,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
+import io.ktor.server.plugins.PayloadTooLargeException
+import io.ktor.server.request.contentLength
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
@@ -24,7 +26,6 @@ import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,7 +34,7 @@ import java.util.UUID
 /** The largest chunk of one `PATCH` of an upload; larger files go up in several. */
 public const val UPLOAD_CHUNK_LIMIT: Long = 64L * 1024 * 1024
 
-/** The path prefix of the upload routes, whose bodies may be as large as [UPLOAD_CHUNK_LIMIT]. */
+/** The path prefix of the upload routes, which keep to [UPLOAD_CHUNK_LIMIT] themselves. */
 public const val UPLOADS_PATH: String = "/api/v1/uploads/"
 
 /**
@@ -67,7 +68,8 @@ public fun Blobs.install(routing: Route, auth: Auth) {
                 val id = uploadId(call.parameters["upload_id"]!!)
                 val offset = call.request.headers[Blobs.UPLOAD_OFFSET]?.toLongOrNull()
                 validate { check(Blobs.UPLOAD_OFFSET, offset != null && offset >= 0) { "must be the offset the chunk starts at" } }
-                val upload = blobs.append(call.principal, id, offset!!, call.receiveChannel().toInputStream())
+                call.request.contentLength()?.let { if (it > UPLOAD_CHUNK_LIMIT) throw PayloadTooLargeException(UPLOAD_CHUNK_LIMIT) }
+                val upload = blobs.append(call.principal, id, offset!!, call.receiveChannel())
                 call.response.header(Blobs.UPLOAD_OFFSET, upload.offset.toString())
                 call.respond(upload)
             }

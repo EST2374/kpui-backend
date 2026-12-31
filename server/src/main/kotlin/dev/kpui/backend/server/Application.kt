@@ -10,7 +10,6 @@ import dev.kpui.backend.blobs.Blobs
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.UPLOADS_PATH
-import dev.kpui.backend.blobs.UPLOAD_CHUNK_LIMIT
 import dev.kpui.backend.blobs.install
 import dev.kpui.backend.chat.Chat
 import dev.kpui.backend.chat.ChatConfig
@@ -200,7 +199,9 @@ public fun Application.kpuiModule(services: Services) {
             val path = call.request.path()
             when {
                 path == "/api/v1/sync/push" -> PUSH_BODY_LIMIT
-                path.startsWith(UPLOADS_PATH) -> UPLOAD_CHUNK_LIMIT
+                // Uploads count their bytes themselves: behind the plugin's limit the bytes of a
+                // body come in blocks of 1 MiB, and a slow upload would look like a stalled one.
+                path.startsWith(UPLOADS_PATH) -> Long.MAX_VALUE
                 takesEnvelopes(path) -> KEYS_BODY_LIMIT
                 path.startsWith("$DAV_PATH/") -> DAV_BODY_LIMIT
                 path == FEEDBACK_PATH -> Feedback.BODY_LIMIT

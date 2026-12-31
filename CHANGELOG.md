@@ -26,6 +26,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.
+- One invitation to a shared space lets one account in also when several use it in the same moment, and
+  a space keeps exactly one owner when it is handed over twice at once, or handed to somebody who is
+  just leaving. When two members erase their accounts at once, a space only they had is deleted with
+  them (all PostgreSQL only).
 - "Back up now" in the live view backs the server up at once, for example before an update or before
   tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
   `server.backup_failed`.

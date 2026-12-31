@@ -240,12 +240,13 @@ public class SyncEngine(
     }
 
     /**
-     * Makes the pushes to [spaceId] wait for each other until their transactions end, before
-     * they look at what is there. Otherwise two devices that change the same version of an
-     * entity at once would both find it unchanged, and the second would overwrite the first
-     * instead of getting a conflict. SQLite has one writer at a time anyway.
+     * Makes the pushes to [spaceId], and the changes of who its members are, wait for each other
+     * until their transactions end, before they look at what is there. Otherwise two devices that
+     * change the same version of an entity at once would both find it unchanged, and the second
+     * would overwrite the first instead of getting a conflict; and two changes of the members
+     * would both go by what was true before the other. SQLite has one writer at a time anyway.
      */
-    private fun lock(connection: Connection, spaceId: String) {
+    internal fun lock(connection: Connection, spaceId: String) {
         if (db.dialect == Dialect.POSTGRESQL) connection.queryOne("SELECT id FROM spaces WHERE id = ? FOR UPDATE", spaceId) { }
     }
 
@@ -437,6 +438,10 @@ public class SyncEngine(
      * a new owner.
      */
     public fun eraseSpacesOf(connection: Connection, accountId: UUID): List<String> {
+        // Two members erased at once would each leave the space to the other, and nobody would
+        // have it. In the order of the ids, so that the two never wait for each other in a circle.
+        connection.queryList("SELECT space_id FROM space_members WHERE account_id = ? ORDER BY space_id", accountId.toString()) { it.getString(1) }
+            .forEach { lock(connection, it) }
         // A shared space the account owns goes to the member who has been in it longest,
         // editors before viewers, so that it keeps an owner.
         val owned = connection.queryList(

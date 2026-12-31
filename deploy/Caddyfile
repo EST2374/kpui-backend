@@ -1,9 +1,29 @@
 # The reverse proxy of an installation reachable from the internet (docs/DEPLOYMENT.md): TLS
 # with certificates from Let's Encrypt, plain HTTP only for the ACME challenge and redirects.
-# Caddy writes no access log unless one is configured here, so client addresses stay out of
-# every log (docs/PRIVACY.md, rule 4).
+# Client addresses stay out of every log (docs/PRIVACY.md, rule 4): Caddy writes no access log
+# unless one is configured here, and what says who asked for what is taken out of the others.
 {
 	email {$KPUI_ACME_EMAIL}
+
+	# Caddy logs each request it cannot pass on, for example while the server restarts for an
+	# update. That it could not, when, and why stays in the log; the client and the address of the
+	# request, whose sync token names the account's spaces, do not. The last three fields are how
+	# Caddy names a client in messages about certificates.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>uri delete
+				request>headers delete
+				remote delete
+				remote_addr delete
+				user_agent delete
+			}
+		}
+	}
 }
 
 {$KPUI_DOMAIN} {

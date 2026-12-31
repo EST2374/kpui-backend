@@ -67,8 +67,7 @@ public class Spaces(
             requireOwner(space)
             requireShared(space)
             val members = memberIds(connection, spaceId)
-            // Entities, references, blobs' rows, memberships and invitations go with it (cascades).
-            connection.update("DELETE FROM spaces WHERE id = ?", spaceId)
+            sync.deleteSpace(connection, spaceId)
             members
         }
         onDeleted(listOf(spaceId))

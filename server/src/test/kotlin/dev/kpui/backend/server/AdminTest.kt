@@ -1,5 +1,6 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.ApiTokenCreate
 import dev.kpui.backend.auth.DeviceInfo
 import dev.kpui.backend.auth.RegisterRequest
 import dev.kpui.backend.auth.Roles
@@ -10,9 +11,11 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.time.Duration
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -46,6 +49,22 @@ class AdminTest {
         assertEquals(1, admin("reset-password", "dave", input = "another-password\n").first, "no such account")
         assertEquals(2, admin("reset-password", "carol").first, "no password")
         assertEquals(2, admin("reset-password", "carol", "--admin", input = "another-password\n").first)
+    }
+
+    @Test
+    fun aNewPasswordSaysWhatIsStillSignedIn() = serverTest {
+        admin("create-user", "carol", "Carol", input = "carol-password\n")
+        assertFalse("signed in" in admin("reset-password", "carol", input = "another-password\n").second, "nothing is")
+        val phone = services.auth.login("carol", "another-password", DeviceInfo("Phone", "android"))
+        services.auth.login("carol", "another-password", DeviceInfo("Laptop", "linux"))
+        val gone = services.auth.login("carol", "another-password", DeviceInfo("Old phone", "android"))
+        val principal = services.auth.authenticate(phone.accessToken)
+        services.auth.revokeDevice(principal, UUID.fromString(gone.device.id))
+        services.auth.createApiToken(principal, ApiTokenCreate("Backup", listOf("sync:read"), 30, "another-password"))
+        val (code, output) = admin("reset-password", "carol", input = "a-third-password\n")
+        assertEquals(0, code, output)
+        assertTrue("Still signed in as before: 2 devices, 1 API token\n" in output, output)
+        assertEquals("carol", services.auth.username(services.auth.authenticate(phone.accessToken)), "and they do stay signed in")
     }
 
     @Test

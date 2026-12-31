@@ -31,6 +31,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `server.backup_failed`.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
+- The limits on failed sign-ins, registrations, device links and password confirmations hold also for
+  requests sent at the same moment: an attempt counts from its beginning, and once the free failures
+  are used up the attempts of an account or an address are checked one at a time.
 - One invite makes one account also when two people use it in the same moment (PostgreSQL only).
 - An app that goes away while it listens or downloads is no error in the log any more; its request
   is logged like every other one.

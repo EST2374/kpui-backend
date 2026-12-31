@@ -114,7 +114,8 @@ own repository when the phone gets to it; a server at home is updated when its o
   last seen; any device can revoke another (`DELETE /api/v1/devices/{id}`).
 - **Rate limits** (`auth/RateLimits.kt`): sign-in per username and per client address,
   registration and refresh per client address, each with growing delays after a few free
-  failures; the sync routes per session. Addresses are kept in memory for the window only,
+  failures; the sync routes per session. An attempt counts from its beginning, not only once it
+  has failed, so attempts sent at the same moment are limited like ones sent one after the other. Addresses are kept in memory for the window only,
   never stored or logged. Behind a reverse proxy, `kpui.http.trust-forwarded-headers` makes the
   limits use the address the proxy appends to `X-Forwarded-For`.
 - **The first account** comes from a setup token that the server prints at every start while

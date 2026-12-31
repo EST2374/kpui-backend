@@ -31,6 +31,11 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `server.backup_failed`.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
+- The export of an account has what was missing in it: uploads in progress (`uploads.json`), the
+  addresses of contacts and calendar items for other apps (`dav-addresses.json`), when the account
+  joined each space and when that was made, when each device's session expires and on which days it
+  refreshed its tokens, open codes for adding a device, and when TOTP was set up and last used. A
+  file that the store has lost is listed as missing; before, no export could be made any more.
 - One invite makes one account also when two people use it in the same moment (PostgreSQL only).
 - An app that goes away while it listens or downloads is no error in the log any more; its request
   is logged like every other one.

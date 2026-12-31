@@ -43,6 +43,18 @@ public data class Upload(
 @Serializable
 public data class Storage(val usedBytes: Long, val pendingBytes: Long, val quotaBytes: Long? = null)
 
-/** A blob as the export lists it. */
+/** A blob as the export lists it; [missing] when the store does not have its bytes, which then are not in the export. */
 @Serializable
-public data class BlobInfo(val sha256: String, val size: Long, val createdAt: String, val referenced: Boolean)
+public data class BlobInfo(val sha256: String, val size: Long, val createdAt: String, val referenced: Boolean, val missing: Boolean = false)
+
+/** An upload in progress as the export lists it, without the bytes received so far. */
+@Serializable
+public data class ExportedUpload(
+    val id: String,
+    val spaceId: String,
+    val sha256: String,
+    val size: Long,
+    val receivedBytes: Long,
+    val createdAt: String,
+    val expiresAt: String,
+)

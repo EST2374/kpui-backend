@@ -77,8 +77,11 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
 
 ## What is stored, and for how long
 
-What exists today. Every row is in the export, and every row of an erased
-account is deleted, except its Matrix name (see there).
+What exists today. Every row about an account is in its export, except secrets and their hashes
+(the password, tokens and codes, the TOTP secret, the keys of passkeys and of push messages), the
+bytes of an upload that is not complete, who else is a member of a shared space (which is about
+them), and the list of a space's keys, of which it has those made for the account. Every row of an
+erased account is deleted, except its Matrix name (see there).
 
 | Data | What it holds | Kept |
 | --- | --- | --- |
@@ -94,7 +97,7 @@ account is deleted, except its Matrix name (see there).
 | Spaces and memberships | id, kind, name, creation time; who is a member with which role, since when; members of a shared space see each other's username and display name | until the space is deleted or its last member erased |
 | Space invitations (`space_invitations`) | SHA-256 hash of the token, space, role, who made it, creation and expiry times | until used or withdrawn, or 30 days after expiry |
 | Entities (`entities`) | the items of the apps (notes, tasks, folders, lists, files and their versions, photos with when, with which camera and where they were taken, albums, address books, contacts with everything in their vCards, calendars, events and tasks with everything in them, places and guests included), with the device and time of the last change; for deleted items only id, collection and time | while they exist; deleted ones 180 days |
-| Contacts and calendar items by address (`dav_resources`, `dav_removed`) | derived from them, for CardDAV and CalDAV: which address book or calendar each is in, the last part of its address and its `UID`; of deleted or moved ones only that last part of the address (often the `UID`, never the name, unless the client named it so), which the export lists in `dav-removed.json` | as long as the item; removed ones as long as deleted entities |
+| Contacts and calendar items by address (`dav_resources`, `dav_removed`) | derived from them, for CardDAV and CalDAV: which address book or calendar each is in, the last part of its address and its `UID` (in the export as `dav-addresses.json`); of deleted or moved ones only that last part of the address (often the `UID`, never the name, unless the client named it so), which the export lists in `dav-removed.json` | as long as the item; removed ones as long as deleted entities |
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |

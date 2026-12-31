@@ -364,13 +364,26 @@ public class DavStore(
                 accountId.toString(),
             ) { RemovedName(it.getString(1), it.getString(2), it.getString(3)) }
         }
-        return if (removed.isEmpty()) emptyMap() else mapOf("dav-removed.json" to json.encodeToString(ListSerializer(RemovedName.serializer()), removed))
+        val addresses = db.read { connection ->
+            connection.queryList(
+                """SELECT d.space_id, d.entity_id, d.container_id, d.name, d.uid FROM dav_resources d JOIN space_members m ON m.space_id = d.space_id
+                   WHERE m.account_id = ? ORDER BY d.space_id, d.container_id, d.name""",
+                accountId.toString(),
+            ) { ItemAddress(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) }
+        }
+        return buildMap {
+            if (addresses.isNotEmpty()) put("dav-addresses.json", json.encodeToString(ListSerializer(ItemAddress.serializer()), addresses))
+            if (removed.isNotEmpty()) put("dav-removed.json", json.encodeToString(ListSerializer(RemovedName.serializer()), removed))
+        }
     }
 
     /** Forgets the names whose tombstones are purged; the retention job purges those first. */
     override suspend fun purge(expiredBefore: Instant): Int = db.write { connection ->
         connection.update("DELETE FROM dav_removed WHERE rev <= (SELECT s.purged_seq FROM spaces s WHERE s.id = dav_removed.space_id)")
     }
+
+    @Serializable
+    private data class ItemAddress(val spaceId: String, val entityId: String, val containerId: String, val resourceName: String, val uid: String?)
 
     @Serializable
     private data class RemovedName(val spaceId: String, val containerId: String, val resourceName: String)

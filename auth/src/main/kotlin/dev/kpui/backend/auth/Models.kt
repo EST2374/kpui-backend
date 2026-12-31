@@ -220,11 +220,29 @@ public data class AccountExport(
     val devices: List<ExportedDevice>,
     val invitesCreated: List<ExportedInvite>,
     val apiTokens: List<ExportedApiToken> = emptyList(),
-    /** Whether TOTP is on, without the secret or the recovery codes. */
-    val totp: TotpStatus? = null,
+    /** TOTP, on or being set up, without the secret or the recovery codes. */
+    val totp: ExportedTotp? = null,
     /** The passkeys, without their keys. */
     val passkeys: List<ExportedPasskey> = emptyList(),
+    /** The codes for adding a device that are open, without the codes. */
+    val deviceLinks: List<ExportedDeviceLink> = emptyList(),
 )
+
+/** What is stored about TOTP, in the export. */
+@Serializable
+public data class ExportedTotp(
+    val enabled: Boolean,
+    val setUpAt: String,
+    val enabledAt: String? = null,
+    /** When the last code was used, to the half minute that codes last. */
+    val lastCodeUsedAt: String? = null,
+    val recoveryCodesLeft: Int = 0,
+    val recoveryCodesMadeAt: String? = null,
+)
+
+/** An open device link in the export: which device showed the code, and when. */
+@Serializable
+public data class ExportedDeviceLink(val shownBy: String, val createdAt: String, val expiresAt: String)
 
 /** A passkey in the export, without its key. */
 @Serializable
@@ -234,6 +252,10 @@ public data class ExportedPasskey(
     val createdAt: String,
     val lastUsedOn: String? = null,
     val synced: Boolean,
+    /** The number of the signature's algorithm (COSE), such as -7. */
+    val algorithm: Int,
+    /** How often the authenticator says it has signed; 0 when it does not count. */
+    val signatureCounter: Long,
 )
 
 /** An API token in the export, without its secret. */
@@ -256,7 +278,11 @@ public data class ExportedDevice(
     val platform: String,
     val createdAt: String,
     val lastSeenOn: String,
+    /** When the device is signed out unless it is used before. */
+    val expiresAt: String,
     val revokedAt: String? = null,
+    /** How many of its used refresh tokens are remembered, by the day they were used. */
+    val refreshedOn: Map<String, Int> = emptyMap(),
 )
 
 /** An invite the account made, without its token. */

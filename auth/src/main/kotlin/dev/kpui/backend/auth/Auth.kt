@@ -309,13 +309,18 @@ public class Auth(
     /**
      * Everything stored about [principal]'s account in this module, for its export (GDPR Art. 15
      * and 20): the account, every device session (revoked ones too, while they are kept), the
-     * invites it made, its API tokens, whether TOTP is on, and its passkeys. Password and token
+     * invites it made, its API tokens, TOTP, its passkeys and open device links. Password and token
      * hashes, the TOTP secret and the passkeys' keys are left out: they are secrets or derived
      * from them, and say nothing about the person.
      */
     public suspend fun exportData(principal: Principal): AccountExport = db.read { connection ->
         val account = accountById(connection, principal.accountId) ?: throw unauthorized(AuthCodes.SESSION_REVOKED, "The account no longer exists.")
         val sessions = connection.queryList("SELECT * FROM sessions WHERE account_id = ? ORDER BY id", account.id.toString()) { sessionRow(it) }
+        val refreshes = connection.queryList(
+            "SELECT u.session_id, u.used_at FROM used_refresh_tokens u JOIN sessions s ON s.id = u.session_id WHERE s.account_id = ? ORDER BY u.used_at",
+            account.id.toString(),
+        ) { it.getString(1) to Instant.ofEpochMilli(it.getLong(2)).atOffset(ZoneOffset.UTC).toLocalDate().toString() }
+            .groupBy({ it.first }, { it.second })
         val devices = sessions.filter { it.scopes == null }.map { session ->
             ExportedDevice(
                 id = session.id.toString(),
@@ -323,7 +328,9 @@ public class Auth(
                 platform = session.platform,
                 createdAt = Instant.ofEpochMilli(session.createdAt).toString(),
                 lastSeenOn = session.lastSeenOn,
+                expiresAt = Instant.ofEpochMilli(session.refreshExpiresAt).toString(),
                 revokedAt = session.revokedAt?.let { Instant.ofEpochMilli(it).toString() },
+                refreshedOn = refreshes[session.id.toString()].orEmpty().groupingBy { it }.eachCount(),
             )
         }
         val invites = connection.queryList(
@@ -342,7 +349,7 @@ public class Auth(
             ExportedApiToken(view.id, view.name, view.scopes, view.createdAt, view.expiresAt, view.lastUsedOn, session.revokedAt?.let { Instant.ofEpochMilli(it).toString() })
         }
         val passkeys = connection.queryList(
-            "SELECT id, name, created_at, last_used_on, synced FROM passkeys WHERE account_id = ? ORDER BY id",
+            "SELECT id, name, created_at, last_used_on, synced, algorithm, sign_count FROM passkeys WHERE account_id = ? ORDER BY id",
             account.id.toString(),
         ) { row ->
             ExportedPasskey(
@@ -351,9 +358,30 @@ public class Auth(
                 createdAt = Instant.ofEpochMilli(row.getLong("created_at")).toString(),
                 lastUsedOn = row.getString("last_used_on"),
                 synced = row.getBoolean("synced"),
+                algorithm = row.getInt("algorithm"),
+                signatureCounter = row.getLong("sign_count"),
             )
         }
-        AccountExport(view(connection, account), devices, invites, tokens, totpStatus(connection, account.id).takeIf { it.enabled }, passkeys)
+        val links = connection.queryList(
+            "SELECT created_by, created_at, expires_at FROM device_links WHERE account_id = ? ORDER BY created_at",
+            account.id.toString(),
+        ) { ExportedDeviceLink(it.getString(1), Instant.ofEpochMilli(it.getLong(2)).toString(), Instant.ofEpochMilli(it.getLong(3)).toString()) }
+        AccountExport(view(connection, account), devices, invites, tokens, exportedTotp(connection, account.id), passkeys, links)
+    }
+
+    private fun exportedTotp(connection: Connection, accountId: UUID): ExportedTotp? {
+        val status = totpStatus(connection, accountId)
+        val codesMadeAt = connection.queryList("SELECT created_at FROM recovery_codes WHERE account_id = ?", accountId.toString()) { it.getLong(1) }.maxOrNull()
+        return connection.queryOne("SELECT created_at, last_step FROM totp WHERE account_id = ?", accountId.toString()) { row ->
+            ExportedTotp(
+                enabled = status.enabled,
+                setUpAt = Instant.ofEpochMilli(row.getLong("created_at")).toString(),
+                enabledAt = status.enabledAt,
+                lastCodeUsedAt = row.getLongOrNull("last_step")?.let { Instant.ofEpochSecond(it * Totp.STEP_SECONDS).toString() },
+                recoveryCodesLeft = status.recoveryCodesLeft,
+                recoveryCodesMadeAt = codesMadeAt?.let { Instant.ofEpochMilli(it).toString() },
+            )
+        }
     }
 
     /**

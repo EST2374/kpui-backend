@@ -6,20 +6,23 @@ import dev.kpui.backend.auth.Auth
 import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.blobs.BlobInfo
 import dev.kpui.backend.blobs.Blobs
+import dev.kpui.backend.blobs.ExportedUpload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.sync.Entity
+import dev.kpui.backend.sync.ExportedSpace
 import dev.kpui.backend.sync.RememberedResult
 import dev.kpui.backend.sync.SpaceInvitation
-import dev.kpui.backend.sync.SpaceView
 import dev.kpui.backend.sync.Spaces
 import dev.kpui.backend.sync.SyncEngine
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
+import org.slf4j.LoggerFactory
 import java.io.OutputStream
+import java.nio.file.NoSuchFileException
 import java.time.Clock
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -41,10 +44,12 @@ public class Privacy(
     /** What the feature modules keep about accounts in tables of their own (push endpoints). */
     private val parts: List<AccountData> = emptyList(),
 ) {
+    private val log = LoggerFactory.getLogger(Privacy::class.java)
+
     /**
      * Writes the export of [principal]'s account to [out] as a ZIP: `account.json` (the account,
      * its devices, the invites it made), `spaces.json`, one `entities/<space id>.json` per space
-     * with every entity in it (tombstones included) and its blobs under `blobs/`,
+     * with every entity in it (tombstones included) and its blobs under `blobs/`, `uploads.json`,
      * `mutation-results.json`, the files of the feature modules, and a README.
      */
     public suspend fun export(principal: Principal, out: OutputStream) {
@@ -53,7 +58,7 @@ public class Privacy(
         val account = auth.exportData(principal)
         zip.entry("account.json") { it.write(json.encodeToString(AccountExport.serializer(), account).toByteArray()) }
         val spaces = sync.spacesOf(principal.accountId)
-        zip.entry("spaces.json") { it.write(json.encodeToString(ListSerializer(SpaceView.serializer()), spaces).toByteArray()) }
+        zip.entry("spaces.json") { it.write(json.encodeToString(ListSerializer(ExportedSpace.serializer()), spaces).toByteArray()) }
         this.spaces?.invitationsBy(principal.accountId)?.takeIf { it.isNotEmpty() }?.let { invitations ->
             zip.entry("space-invitations.json") { it.write(json.encodeToString(ListSerializer(SpaceInvitation.serializer()), invitations).toByteArray()) }
         }
@@ -70,6 +75,9 @@ public class Privacy(
             zip.write("]\n".toByteArray())
             zip.closeEntry()
             exportBlobs(space.id, zip)
+        }
+        blobs?.uploadsOf(principal)?.takeIf { it.isNotEmpty() }?.let { uploads ->
+            zip.entry("uploads.json") { it.write(json.encodeToString(ListSerializer(ExportedUpload.serializer()), uploads).toByteArray()) }
         }
         val results = sync.mutationResultsOf(principal.accountId)
         zip.entry("mutation-results.json") { it.write(json.encodeToString(ListSerializer(RememberedResult.serializer()), results).toByteArray()) }
@@ -99,15 +107,27 @@ public class Privacy(
         parts.forEach { it.accountErased() }
     }
 
-    /** `blobs/<space>.json` (what the space holds) and every blob's bytes as `blobs/<space>/<sha256>`. */
+    /**
+     * Every blob's bytes as `blobs/<space>/<sha256>`, and `blobs/<space>.json` (what the space
+     * holds). One whose bytes are gone from the store is listed as missing: the person gets
+     * everything else, instead of no export at all.
+     */
     private suspend fun exportBlobs(spaceId: String, zip: ZipOutputStream) {
         val list = blobs?.blobsOf(spaceId)?.takeIf { it.isNotEmpty() } ?: return
-        zip.entry("blobs/$spaceId.json") { it.write(json.encodeToString(ListSerializer(BlobInfo.serializer()), list).toByteArray()) }
-        for (blob in list) {
+        val listed = list.map { blob ->
+            val bytes = try {
+                blobs.open(spaceId, blob.sha256, 0, blob.size)
+            } catch (_: NoSuchFileException) {
+                return@map blob.copy(missing = true)
+            }
             zip.putNextEntry(ZipEntry("blobs/$spaceId/${blob.sha256}"))
-            blobs.open(spaceId, blob.sha256, 0, blob.size).use { input -> withContext(Dispatchers.IO) { input.copyTo(zip) } }
+            bytes.use { input -> withContext(Dispatchers.IO) { input.copyTo(zip) } }
             zip.closeEntry()
+            blob
         }
+        val missing = listed.count { it.missing }
+        if (missing > 0) log.atWarn().addKeyValue("missing", missing).log("The blob store lacks files that the database lists")
+        zip.entry("blobs/$spaceId.json") { it.write(json.encodeToString(ListSerializer(BlobInfo.serializer()), listed).toByteArray()) }
     }
 
     private inline fun ZipOutputStream.entry(name: String, write: (ZipOutputStream) -> Unit) {
@@ -128,8 +148,9 @@ public class Privacy(
             Everything kpui-backend stores for your account, exported at %s.
 
             account.json           your account, your devices (signed-out ones too, while the server
-                                   keeps them) and the invites you made
-            spaces.json            the spaces you belong to, with your role in each
+                                   keeps them), API tokens, passkeys and authenticator app, and the
+                                   invites you made
+            spaces.json            the spaces you belong to, with your role in each and since when
             space-invitations.json the open invitations to shared spaces you made (without their
                                    secret tokens), if there are any
             entities/<space>.json  every item in each space as the apps sync it: notes, tasks,
@@ -137,20 +158,30 @@ public class Privacy(
                                    tombstones ("deleted": true)
             mutation-results.json  the answers the server remembers to your devices' recent changes,
                                    so that a change sent twice is applied once
-            blobs/<space>.json     the files and photos stored in each space, by SHA-256 and size
+            uploads.json           files you began to upload that are not complete yet, without the
+                                   part that arrived, if there are any
+            blobs/<space>.json     the files and photos stored in each space, by SHA-256 and size;
+                                   "missing": true says that the server has lost the file itself
             blobs/<space>/<sha256> each of them, byte for byte as uploaded (encrypted ones stay
                                    encrypted); the items in entities/ name them in "blob_refs"
             push-subscriptions.json where the server sends push messages for your devices, if any
                                    registered an endpoint (without the encryption keys, which
                                    only that device can use)
+            encryption-keys.json   the public keys of your devices and of your recovery key, the
+                                   encrypted space keys made for them and the signatures over them,
+                                   if you use end-to-end encryption
+            dav-addresses.json     the addresses of your contacts and calendar items for other apps
+                                   (CardDAV and CalDAV), if there are any
             dav-removed.json       the addresses that contacts and calendar items you deleted had for other apps, while
                                    the server still tells those apps that they are gone
             chat.json              your Matrix id, if you ever opened the chat. Your messages are
                                    not here: the homeserver has them encrypted, and only your
                                    devices can read them
 
-            Not included: your password and your devices' tokens. The server keeps only hashes of
-            them, which are useless outside it.
+            Not included: your password and the tokens and codes of your devices, invites and
+            invitations. The server keeps only hashes of them, which are useless outside it. Nor
+            the secret of your authenticator app and the keys of your passkeys, which nobody
+            should have twice, and nor who else is in your shared spaces, which is about them.
         """.trimIndent() + "\n"
     }
 }

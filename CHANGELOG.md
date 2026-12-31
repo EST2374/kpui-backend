@@ -23,6 +23,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
   backup holds `.env`.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
+- Of a token refresh the server keeps the day and no longer the exact time, as `docs/PRIVACY.md`
+  promises for when a device was last seen; an update rounds what is stored already.
+- `admin reset-password` says how many devices, API tokens and passkeys can still use the account, so
+  that nobody takes a new password for enough after the old one was stolen.
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.

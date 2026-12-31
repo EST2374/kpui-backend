@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.core.FieldError
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.Validation
 import dev.kpui.backend.core.invalidRequest
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.db.Dialect
@@ -375,6 +376,7 @@ public class SyncEngine(
             if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
             if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
             if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
+            if (m.keyId?.contains(Validation.NUL) == true) errors += FieldError("$at.key_id", "must not have a NUL character")
             m.blobRefs?.let { refs ->
                 if (refs.size > MAX_BLOB_REFS) errors += FieldError("$at.blob_refs", "must have at most $MAX_BLOB_REFS items")
                 if (refs.toSet().size != refs.size) errors += FieldError("$at.blob_refs", "must not repeat a blob")
@@ -456,9 +458,17 @@ public class SyncEngine(
                AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)""",
             accountId.toString(), accountId.toString(),
         ) { it.getString(1) }
-        // Entities and memberships go with their space (ON DELETE CASCADE).
-        alone.forEach { connection.update("DELETE FROM spaces WHERE id = ?", it) }
+        alone.forEach { deleteSpace(connection, it) }
         return alone
+    }
+
+    /**
+     * Inside the caller's transaction, deletes [spaceId]. Entities, references, blobs' rows,
+     * memberships and invitations go with it (ON DELETE CASCADE); its blobs' bytes afterwards.
+     */
+    internal fun deleteSpace(connection: Connection, spaceId: String) {
+        blobLinks.spaceDeleted(connection, spaceId)
+        connection.update("DELETE FROM spaces WHERE id = ?", spaceId)
     }
 
     // ---- retention ----

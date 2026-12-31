@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -143,6 +144,40 @@ class ThumbnailsTest {
         val refused = assertFailsWith<PictureTooLargeException> { Thumbnails.make(TestPictures.tiffPicture(600, 400), PictureLimits(maxTileBytes = 64 * 1024)) }
         assertTrue("strips" in refused.detail)
         assertEquals(600, Thumbnails.make(TestPictures.tiffPicture(600, 400)).width, "within the default limit")
+    }
+
+    @Test
+    fun aBmpIsReadUnlessItHoldsAnotherPicture() {
+        val picture = Thumbnails.make(TestPictures.bmp(600, 400))
+        assertEquals("image/bmp", picture.mediaType)
+        assertEquals(600 to 400, picture.large.width to picture.large.height)
+        assertTrue(redAt(picture.large.bytes, 10, 10))
+
+        // The outer file says 100 x 100, which every limit allows; the picture inside is another size.
+        val limits = PictureLimits(maxPixels = 100_000, maxProgressivePixels = 50_000)
+        for ((compression, inner) in listOf(
+            4 to TestPictures.jpeg(1000, 800),
+            4 to TestPictures.jpeg(1000, 800, progressive = true),
+            5 to TestPictures.png(1000, 800),
+        )) {
+            val around = TestPictures.bmpAround(inner, 100, 100, compression)
+            assertNotNull(decode(around), "the JDK itself would read it")
+            assertFailsWith<UnsupportedPictureException> { Thumbnails.make(around, limits) }
+        }
+    }
+
+    @Test
+    fun aTiffIsReadUnlessItsStripsArePictures() {
+        for (compression in listOf("LZW", "ZLib", "PackBits", "Deflate")) {
+            val picture = Thumbnails.make(TestPictures.tiffPicture(600, 400, rowsPerStrip = 16, compression = compression))
+            assertTrue(redAt(picture.large.bytes, 10, 10), compression)
+        }
+        val limits = PictureLimits(maxPixels = 100_000, maxProgressivePixels = 50_000)
+        for (compression in listOf(6, 7)) {
+            val around = TestPictures.tiffAround(TestPictures.jpeg(1000, 800, progressive = true), 100, 100, compression)
+            assertNotNull(decode(around), "the JDK itself would read it")
+            assertFailsWith<UnsupportedPictureException> { Thumbnails.make(around, limits) }
+        }
     }
 
     @Test

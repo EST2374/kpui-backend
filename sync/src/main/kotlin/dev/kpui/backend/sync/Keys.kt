@@ -155,7 +155,9 @@ public class Keys(
     public suspend fun addEnvelopes(principal: Principal, spaceId: String, keyId: String, upload: EnvelopesUpload): EnvelopesAdded = db.write { connection ->
         role(connection, principal, spaceId)
         val self = principal.sessionId.toString()
-        connection.queryOne("SELECT 1 FROM space_keys WHERE space_id = ? AND key_id = ?", spaceId, keyId) { true } ?: throw notFound("The space has no such key.")
+        // An id that no key can have is not looked up: PostgreSQL refuses some characters of a path.
+        keyId.takeIf(KEY_ID::matches)?.let { connection.queryOne("SELECT 1 FROM space_keys WHERE space_id = ? AND key_id = ?", spaceId, it) { true } }
+            ?: throw notFound("The space has no such key.")
         val holds = connection.queryOne(
             "SELECT 1 FROM key_envelopes WHERE space_id = ? AND key_id = ? AND recipient_kind = ? AND recipient_id = ?",
             spaceId, keyId, DEVICE, self,

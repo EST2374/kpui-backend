@@ -1,16 +1,23 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.DeviceInfo
+import dev.kpui.backend.auth.Passwords
+import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.blobs.BlobCodes
+import dev.kpui.backend.blobs.BlobStore
 import dev.kpui.backend.blobs.BlobsConfig
+import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.Storage
 import dev.kpui.backend.blobs.Upload
 import dev.kpui.backend.core.Problem
+import dev.kpui.backend.db.queryList
 import dev.kpui.backend.sync.ChangeBatch
 import dev.kpui.backend.sync.MutationResult
 import dev.kpui.backend.sync.PushResponse
 import dev.kpui.backend.sync.SyncCodes
+import dev.kpui.backend.testing.TestDatabases
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -27,7 +34,17 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -38,6 +55,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -175,6 +193,52 @@ class BlobsTest {
         val whole = download(alice, hash)
         assertEquals(HttpStatusCode.OK, whole.status)
         assertEquals(0, whole.bodyAsBytes().size)
+    }
+
+    @Test
+    fun anUploadThatStallsIsAnsweredWhileItsBodyIsStillOpen() = TestDatabases.open().use { db ->
+        val services = Services(
+            db, passwords = Passwords.forTests(), blobStore = FileBlobStore(Files.createTempDirectory("kpui-blobs")),
+            uploadsDir = Files.createTempDirectory("kpui-uploads"), blobsConfig = BlobsConfig(uploadIdle = Duration.ofSeconds(1)),
+        )
+        val (token, principal, id) = runBlocking {
+            services.auth.createAccount("alice", "Alice", "alice-password", Roles.MEMBER)
+            val session = services.auth.login("alice", "alice-password", DeviceInfo("Phone", "android"))
+            val principal = Principal(UUID.fromString(session.account.id), UUID.fromString(session.device.id))
+            Triple(session.accessToken, principal, services.blobs.createUpload(principal, session.account.personalSpaceId, sha256(ByteArray(100_000)), 100_000).first.id!!)
+        }
+        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val server = httpServer(services, "127.0.0.1", port, homeNetwork = null).start()
+        try {
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                socket.getOutputStream().write(
+                    ("PATCH /api/v1/uploads/$id HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nUpload-Offset: 0\r\n" +
+                        "Content-Type: application/offset+octet-stream\r\nContent-Length: 100000\r\n\r\n").toByteArray() + ByteArray(50_000),
+                )
+                val answer = StringBuilder()
+                while ("request.invalid" !in answer) {
+                    val byte = socket.getInputStream().read()
+                    if (byte < 0) break
+                    answer.append(byte.toChar())
+                }
+                assertTrue(answer.startsWith("HTTP/1.1 400 "), "$answer")
+                assertTrue("request.invalid" in answer, "$answer")
+                assertTrue("connection: close" in answer.toString().lowercase(), "the client sends nothing else here: $answer")
+            }
+            assertEquals(50_000, runBlocking { services.blobs.upload(principal, id).offset }, "what arrived is kept")
+            // A chunk over the limit is refused before any of it is read.
+            Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 15_000
+                socket.getOutputStream().write(
+                    ("PATCH /api/v1/uploads/$id HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer $token\r\nUpload-Offset: 50000\r\n" +
+                        "Content-Type: application/offset+octet-stream\r\nContent-Length: ${64L * 1024 * 1024 + 1}\r\n\r\n").toByteArray(),
+                )
+                assertEquals("HTTP/1.1 413 ", String(socket.getInputStream().readNBytes(13)))
+            }
+        } finally {
+            server.stop(0, 1_000)
+        }
     }
 
     @Test
@@ -324,5 +388,93 @@ class BlobsTest {
         )
         assertFailsWith<NoSuchFileException> { services.blobs.open(alice.space, hash, 0, 1).use { it.readBytes() } }
         assertNull(db.read { c -> c.prepareStatement("SELECT 1 FROM uploads").use { s -> s.executeQuery().use { if (it.next()) 1 else null } } })
+    }
+
+    private suspend fun ServerTest.erase(session: SessionView): HttpResponse = client.delete("/api/v1/account") {
+        bearerAuth(session.accessToken)
+        contentType(ContentType.Application.Json)
+        setBody("""{"password":"${session.account.username}-password"}""")
+    }
+
+    /** The spaces whose bytes the server still has to delete. */
+    private suspend fun ServerTest.stillToDelete(): List<String> =
+        db.read { connection -> connection.queryList("SELECT space_id FROM erased_spaces") { it.getString(1) } }
+
+    /** A store like S3 in what matters here: it may not answer, and a blob takes a while to arrive. */
+    private class DistantStore(private val files: BlobStore = FileBlobStore(Files.createTempDirectory("kpui-distant"))) : BlobStore by files {
+        var reachable = true
+
+        /** While set, a blob is sent off, [sent] completes, and it arrives once [arrive] does. */
+        var slow = false
+        val sent = CompletableDeferred<Unit>()
+        val arrive = CompletableDeferred<Unit>()
+
+        override suspend fun put(spaceId: String, hash: String, file: Path) {
+            if (!slow) return files.put(spaceId, hash, file)
+            val onItsWay = Files.createTempFile("kpui-distant", ".blob")
+            Files.write(onItsWay, Files.readAllBytes(file))
+            sent.complete(Unit)
+            arrive.await()
+            files.put(spaceId, hash, onItsWay)
+        }
+
+        override suspend fun deleteSpace(spaceId: String) {
+            if (!reachable) throw IOException("The store does not answer")
+            files.deleteSpace(spaceId)
+        }
+
+        suspend fun holds(spaceId: String, hash: String): Boolean = try {
+            files.open(spaceId, hash, 0, 1).close()
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        }
+    }
+
+    @Test
+    fun whatTheStoreCouldNotDeleteGoesWithTheRetentionJob() {
+        val store = DistantStore()
+        serverTest(blobStore = store) {
+            val alice = signIn("alice")
+            val bob = signIn("bob")
+            val hers = upload(alice, "Alice's photo".toByteArray())
+            val his = upload(bob, "Bob's photo".toByteArray())
+
+            store.reachable = false
+            assertEquals(HttpStatusCode.NoContent, erase(alice).status)
+            assertTrue(store.holds(alice.space, hers), "the store did not answer")
+            assertEquals(listOf(alice.space), stillToDelete())
+            assertEquals(0, services.retention.runOnce().erasedSpaces, "it still does not")
+            assertEquals(listOf(alice.space), stillToDelete())
+
+            store.reachable = true
+            assertEquals(1, services.retention.runOnce().erasedSpaces)
+            assertFalse(store.holds(alice.space, hers))
+            assertEquals(emptyList(), stillToDelete())
+            assertEquals(0, services.retention.runOnce().erasedSpaces, "nothing is left to do")
+            assertTrue(store.holds(bob.space, his), "nobody else's files are touched")
+        }
+    }
+
+    @Test
+    fun anUploadThatEndsDuringTheErasureLeavesNothingInTheStore() {
+        val store = DistantStore()
+        serverTest(blobStore = store) {
+            val alice = signIn()
+            val bytes = "a photo on its way".toByteArray()
+            val hash = sha256(bytes)
+            val upload = create(alice, hash, bytes.size.toLong()).body<Upload>()
+            store.slow = true
+            coroutineScope {
+                val answer = async { send(alice, upload.id!!, 0, bytes) }
+                store.sent.await()
+                assertEquals(HttpStatusCode.NoContent, erase(alice).status)
+                assertEquals(listOf(alice.space), stillToDelete(), "noted until the last blob on its way has arrived")
+                store.arrive.complete(Unit)
+                assertEquals(HttpStatusCode.NotFound, answer.await().status)
+            }
+            assertFalse(store.holds(alice.space, hash))
+            assertEquals(emptyList(), stillToDelete())
+        }
     }
 }

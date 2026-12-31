@@ -33,6 +33,8 @@ public data class RetentionResult(
     val expired: Int,
     val blobs: Int = 0,
     val uploads: Int = 0,
+    /** Deleted spaces whose files were still in the blob store. */
+    val erasedSpaces: Int = 0,
 )
 
 /** The retention job: [runOnce] removes what [config] no longer allows; [start] runs it daily. */
@@ -59,6 +61,8 @@ public class Retention(
             // The modules first: they tell by its session that a row is over, and the next line deletes sessions.
             expired = parts.sumOf { it.purge(now.minus(config.expired)) } +
                 auth.purgeExpired(now.minus(config.expired)) + (spaces?.purgeExpiredInvitations(now.minus(config.expired)) ?: 0),
+            // Before the other blobs: what a person asked to have erased comes first.
+            erasedSpaces = blobs?.forgetErased() ?: 0,
             blobs = blobs?.collect(now.minus(config.unreferencedBlobs)) ?: 0,
             uploads = blobs?.expireUploads(now) ?: 0,
         )
@@ -75,6 +79,7 @@ public class Retention(
                     .addKeyValue("expired", result.expired)
                     .addKeyValue("blobs", result.blobs)
                     .addKeyValue("uploads", result.uploads)
+                    .addKeyValue("erased_spaces", result.erasedSpaces)
                     .log("retention")
             } catch (e: Exception) {
                 log.error("Retention failed; retrying at the next run", e)

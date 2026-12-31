@@ -35,8 +35,9 @@ public class PayloadChecks internal constructor(
 ) {
     private fun at(name: String) = if (path.isEmpty()) name else "$path.$name"
 
+    /** The first [MAX_ERRORS] are told; a long list of wrong values would otherwise be answered with a longer one. */
     private fun error(field: String, message: String) {
-        errors += FieldError(field, message)
+        if (errors.size < MAX_ERRORS) errors += FieldError(field, message)
     }
 
     /** The value of [name], or null after recording an error if [required] and absent. */
@@ -166,6 +167,7 @@ public class PayloadChecks internal constructor(
     private fun isString(value: JsonElement) = value is JsonPrimitive && value.isString
 
     private companion object {
+        const val MAX_ERRORS = 100
         val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     }
 }

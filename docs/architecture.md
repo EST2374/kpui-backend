@@ -440,7 +440,9 @@ things are; that is stated in the privacy page.
   bytes a pixel: a file of 1.5 MB claiming 250 megapixels took 750 MB), a TIFF whose strips
   or tiles decode to more than 64 MiB each, and anything above 256 MiB or 250 megapixels. A
   JPEG whose frame the server cannot find counts as progressive. Only the five formats are
-  read; ImageIO's WBMP reader, which has no signature to go by, is left out. At most two
+  read; ImageIO's WBMP reader, which has no signature to go by, is left out. A BMP or TIFF that
+  wraps a JPEG or PNG is not read (`photos.unsupported`): ImageIO would decode the inner picture,
+  whose size and kind the outer file does not tell. At most two
   pictures decode at once. The limits are settings (`kpui.photos`, `KPUI_PHOTOS_*`).
 - **Places** are personal data. They stay in the user's space; a copy in a shared album leaves
   the place out of the payload and is made from a file whose EXIF place was removed, unless the

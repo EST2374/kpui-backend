@@ -6,7 +6,6 @@ import dev.kpui.backend.auth.RequestLimiter
 import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.principal
 import dev.kpui.backend.auth.rateLimited
-import dev.kpui.backend.core.ProblemException
 import dev.kpui.backend.core.validate
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
@@ -50,13 +49,7 @@ public fun Privacy.install(routing: Route, auth: Auth, clock: Clock = Clock.syst
                 val request = call.receive<ConfirmPassword>()
                 validate { length("password", request.password, 1, 1024) }
                 val key = "user:" + (auth.username(principal) ?: principal.accountId.toString())
-                auth.limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
-                try {
-                    privacy.erase(principal, request.password)
-                } catch (e: ProblemException) {
-                    auth.limits.loginPerUsername.failed(key)
-                    throw e
-                }
+                auth.limits.loginPerUsername.attempt(key) { privacy.erase(principal, request.password) }
                 call.respond(HttpStatusCode.NoContent)
             }
         }

@@ -10,10 +10,16 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `ghcr.io/est2374/kpui-backend`, signed and with a list of what is in it, once the smoke test has
   passed on both, and a GitHub Release that names the contract versions it serves
   (`docs/RELEASING.md`).
+- The files and photos of an erased account or a deleted space also leave the blob store when it does
+  not answer at that moment, the server stops in between, or an upload ends just then: the server
+  notes what is left and deletes it with the daily retention job. Before, they stayed in the store.
 - A server is set up with one command: `kpui-backend setup`, run from the image, asks for the domain
   and the parts, checks DNS and the ports, and writes the Compose file and `.env` with every secret
   generated. `kpui-backend admin first-account` then waits until the server is reachable and shows
   what the app needs for the admin's account, as a QR code too (`docs/DEPLOYMENT.md`, "First start").
+- The server's picture analysis no longer reads a BMP that holds a JPEG or PNG, or a TIFF compressed
+  as JPEG; it answers `photos.unsupported`, and the app makes the thumbnails. So the limits on a
+  picture's size hold for everything the server decodes.
 - One Compose file instead of seven: `COMPOSE_PROFILES` in `.env` says what runs beside the server
   (`caddy`, `postgres`, `s3`, `ntfy`, `matrix`), and the server takes all its settings from `.env`.
   **To move an installation over:** the volumes keep their names, so stop it, let `setup` write the
@@ -22,13 +28,38 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `KPUI_CHAT_SERVER_NAME`, `KPUI_MATRIX_SECRET` as `KPUI_OIDC_CLIENT_SECRET` and `KPUI_MATRIX_TOKEN`
   as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
   backup holds `.env`.
+- Caddy's log no longer names clients: for each request it could not pass on, for example while the
+  server restarts for an update, it wrote the address, the URL and the app. It still says that the
+  server could not be reached, when and why. An installation made before gets this with the new
+  `Caddyfile`, which lies in `deploy/`, and `docker compose restart caddy`.
+- Behind a proxy that adds the client's address as an `X-Forwarded-For` line of its own (HAProxy does),
+  the limits by address count that address and not one the client sent.
+- A push server that does not end its answer holds nothing up any more: sending a message ends after
+  15 seconds or 64 KiB of answer, whichever comes first, counts as failed and is tried again later.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
+- Of a token refresh the server keeps the day and no longer the exact time, as `docs/PRIVACY.md`
+  promises for when a device was last seen; an update rounds what is stored already.
+- `admin reset-password` says how many devices, API tokens and passkeys can still use the account, so
+  that nobody takes a new password for enough after the old one was stolen.
+- An upload that stops sending ends after a minute with 400 `request.invalid` and keeps what arrived,
+  and holds up neither other uploads nor anything else while it waits. The database has threads of
+  its own, so work that waits for files, S3 or other servers never keeps a request from it.
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.
+- One invitation to a shared space lets one account in also when several use it in the same moment, and
+  a space keeps exactly one owner when it is handed over twice at once, or handed to somebody who is
+  just leaving. When two members erase their accounts at once, a space only they had is deleted with
+  them (all PostgreSQL only).
+- A name with a NUL character in it (a username, a device, a space, a token) is answered with 400
+  `request.invalid`, on both databases. On PostgreSQL it was a 500 "Internal error" with a stack
+  trace in the log. The log no longer has PostgreSQL's detail of a failure, which quotes the row.
 - "Back up now" in the live view backs the server up at once, for example before an update or before
   tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
   `server.backup_failed`.
+- The limits by address (signing in, invites, passkeys, feedback) count an IPv6 address by its first
+  64 bits, the network of one customer, so that changing the address within it starts nothing over.
+  Everybody in one household shares a limit, as with IPv4.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
 - The export of an account has what was missing in it: uploads in progress (`uploads.json`), the
@@ -36,6 +67,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   joined each space and when that was made, when each device's session expires and on which days it
   refreshed its tokens, open codes for adding a device, and when TOTP was set up and last used. A
   file that the store has lost is listed as missing; before, no export could be made any more.
+- The limits on failed sign-ins, registrations, device links and password confirmations hold also for
+  requests sent at the same moment: an attempt counts from its beginning, and once the free failures
+  are used up the attempts of an account or an address are checked one at a time.
 - One invite makes one account also when two people use it in the same moment (PostgreSQL only).
 - An app that goes away while it listens or downloads is no error in the log any more; its request
   is logged like every other one.

@@ -57,8 +57,14 @@ public object AdminCommand {
                 val password = password(words[1], input, err) ?: return 2
                 try {
                     val totpOff = "--totp-off" in flags
-                    auth.resetPassword(words[1], password, totpOff)
+                    val left = auth.resetPassword(words[1], password, totpOff)
                     out.println("${words[1]} has the new password" + if (totpOff) " and signs in without a code" else "")
+                    if (left != null && !left.isEmpty) {
+                        val what = listOf(left.devices to "device", left.apiTokens to "API token", left.passkeys to "passkey")
+                            .filter { it.first > 0 }.joinToString { (count, name) -> if (count == 1) "1 $name" else "$count ${name}s" }
+                        out.println("Still signed in as before: $what")
+                        out.println("If somebody else knew the old password, ${words[1]} should look through these in the app and remove what is not theirs.")
+                    }
                     0
                 } catch (e: IllegalArgumentException) {
                     err.println(e.message)

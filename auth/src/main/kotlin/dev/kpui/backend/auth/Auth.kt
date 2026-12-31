@@ -16,6 +16,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.UUID
 
@@ -93,6 +94,12 @@ public object AuthCodes {
 
     /** The server has passkeys off: it has not been told its domain. */
     public const val PASSKEYS_UNAVAILABLE: String = "auth.passkeys_unavailable"
+}
+
+/** What can still use an account after [Auth.resetPassword] without the new password. */
+public data class StillSignedIn(val devices: Int, val apiTokens: Int, val passkeys: Int) {
+    /** Whether there is nothing. */
+    public val isEmpty: Boolean get() = devices + apiTokens + passkeys == 0
 }
 
 /** An account as the database has it. */
@@ -186,7 +193,8 @@ public class Auth(
                 session.revokedAt != null -> RefreshOutcome.Failed(AuthCodes.SESSION_REVOKED)
                 session.refreshExpiresAt <= now() -> RefreshOutcome.Failed(AuthCodes.TOKEN_EXPIRED)
                 else -> {
-                    connection.update("INSERT INTO used_refresh_tokens (token_hash, session_id, used_at) VALUES (?, ?, ?)", hash, session.id.toString(), now())
+                    // The day only: the exact times would be a record of when the device was in use.
+                    connection.update("INSERT INTO used_refresh_tokens (token_hash, session_id, used_at) VALUES (?, ?, ?)", hash, session.id.toString(), startOfDay(clock.instant()))
                     RefreshOutcome.Refreshed(issueTokens(connection, session))
                 }
             }
@@ -401,7 +409,8 @@ public class Auth(
      */
     public suspend fun purgeExpired(expiredBefore: Instant): Int = db.write { connection ->
         val cutoff = expiredBefore.toEpochMilli()
-        val usedBefore = clock.instant().minus(config.refreshTtl).toEpochMilli()
+        // They carry the day they were used, so whole days are compared: none goes too early.
+        val usedBefore = startOfDay(clock.instant().minus(config.refreshTtl))
         connection.update("DELETE FROM used_refresh_tokens WHERE used_at < ?", usedBefore) +
             connection.update("DELETE FROM sessions WHERE revoked_at < ? OR refresh_expires_at < ?", cutoff, cutoff) +
             connection.update("DELETE FROM invites WHERE expires_at < ? OR used_at < ?", cutoff, cutoff) +
@@ -596,19 +605,27 @@ public class Auth(
     /**
      * Gives the account named [username] a new password without the old one, for the command line:
      * whoever can run that can read the database anyway. With [totpOff] it signs in without an
-     * authenticator app again. Its devices stay signed in. False when there is no such account.
+     * authenticator app again. Whatever is signed in stays so and is what this returns, for the
+     * operator to pass on: if somebody else knew the old password, they may be among it. Null when
+     * there is no such account.
      */
-    public suspend fun resetPassword(username: String, password: String, totpOff: Boolean): Boolean {
+    public suspend fun resetPassword(username: String, password: String, totpOff: Boolean): StillSignedIn? {
         require(password.length >= MIN_PASSWORD) { "A password has at least $MIN_PASSWORD characters" }
         val hash = passwords.hash(password)
         return db.write { connection ->
-            val account = findAccount(connection, usernameOf(username)) ?: return@write false
+            val account = findAccount(connection, usernameOf(username)) ?: return@write null
             connection.update("UPDATE accounts SET password_hash = ? WHERE id = ?", hash, account.id.toString())
             if (totpOff) {
                 connection.update("DELETE FROM totp WHERE account_id = ?", account.id.toString())
                 connection.update("DELETE FROM recovery_codes WHERE account_id = ?", account.id.toString())
             }
-            true
+            fun count(sql: String, vararg values: Any): Int = connection.queryOne(sql, account.id.toString(), *values) { it.getInt(1) } ?: 0
+            val sessions = "SELECT COUNT(*) FROM sessions WHERE account_id = ? AND kind = ? AND revoked_at IS NULL AND refresh_expires_at > ?"
+            StillSignedIn(
+                devices = count(sessions, DEVICE, now()),
+                apiTokens = count(sessions, TOKEN, now()),
+                passkeys = count("SELECT COUNT(*) FROM passkeys WHERE account_id = ?"),
+            )
         }
     }
 
@@ -847,6 +864,9 @@ public class Auth(
     }
 
     private fun now(): Long = clock.millis()
+
+    /** The first millisecond of [instant]'s day in UTC. */
+    private fun startOfDay(instant: Instant): Long = instant.truncatedTo(ChronoUnit.DAYS).toEpochMilli()
 
     private fun today(): String = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC).toString()
 

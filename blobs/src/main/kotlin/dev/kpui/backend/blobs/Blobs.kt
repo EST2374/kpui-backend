@@ -11,11 +11,18 @@ import dev.kpui.backend.db.queryOne
 import dev.kpui.backend.db.update
 import dev.kpui.backend.sync.BlobLinks
 import dev.kpui.backend.sync.SyncCodes
+import io.ktor.http.HttpHeaders
+import io.ktor.server.plugins.PayloadTooLargeException
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.readByteArray
 import org.slf4j.LoggerFactory
 import java.io.InputStream
 import java.nio.file.Files
@@ -24,10 +31,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.sql.Connection
+import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.HexFormat
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.fileSize
@@ -43,6 +52,8 @@ public data class BlobsConfig(
     val quotaPerAccount: Long? = null,
     /** How long an upload that receives nothing is kept. */
     val uploadTtl: Duration = Duration.ofHours(24),
+    /** How long the server waits for the next bytes of a chunk before it gives the request up. */
+    val uploadIdle: Duration = Duration.ofSeconds(60),
 )
 
 /**
@@ -65,11 +76,15 @@ public class Blobs(
     private val ids = Ids(clock)
     private val log = LoggerFactory.getLogger(Blobs::class.java)
 
-    // One server process serves an installation, so locks in memory are enough: chunks of the
-    // same upload are appended one at a time, and storing a blob never races its deletion.
+    // One server process serves an installation, so locks in memory are enough: bytes of the same
+    // upload are appended one after the other, and storing a blob never races its deletion. Many
+    // uploads share a lock, so none is held while the server waits for a client.
     // Two sets, because finishing an upload takes its blob's lock while holding the upload's.
     private val uploadLocks = Array(64) { Mutex() }
     private val blobLocks = Array(64) { Mutex() }
+
+    // How many blobs are being stored in each space right now, for erasure (see [storingIn]).
+    private val storing = ConcurrentHashMap<String, Int>()
 
     private fun lockFor(uploadId: String) = uploadLocks[Math.floorMod(uploadId.hashCode(), uploadLocks.size)]
 
@@ -136,41 +151,78 @@ public class Blobs(
 
     /**
      * Appends [body] to upload [id] at [offset], which must be where the upload stands. When the
-     * last byte arrives, the bytes are checked against the hash and stored as the blob.
+     * last byte arrives, the bytes are checked against the hash and stored as the blob. It takes at
+     * most [UPLOAD_CHUNK_LIMIT] bytes.
+     *
+     * While no bytes come, neither a thread nor a lock is held, and after
+     * [BlobsConfig.uploadIdle] the request ends; what arrived is kept, as after a lost connection.
+     * Two requests that append to one upload cannot mix their bytes: the one that finds the
+     * upload elsewhere than it left it ends with the same problem as a wrong [offset].
      */
-    public suspend fun append(principal: Principal, id: String, offset: Long, body: InputStream): Upload = lockFor(id).withLock {
-        val upload = upload(principal, id)
-        if (offset != upload.offset) {
-            throw ProblemException(
-                Problem(title = "Wrong offset", status = 409, code = BlobCodes.OFFSET_MISMATCH, detail = "The upload stands at ${upload.offset}."),
-                headers = mapOf(UPLOAD_OFFSET to upload.offset.toString()),
-            )
-        }
-        val file = fileOf(upload.spaceId, id)
-        val remaining = upload.size - offset
-        val written = withContext(Dispatchers.IO) {
-            Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND).use { out ->
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = body.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    if (total > remaining) break
-                    out.write(buffer, 0, n)
-                }
-                total
+    public suspend fun append(principal: Principal, id: String, offset: Long, body: ByteReadChannel): Upload {
+        val upload = lockFor(id).withLock {
+            upload(principal, id).also { upload ->
+                if (offset != upload.offset) throw wrongOffset(upload)
+                withContext(Dispatchers.IO) { fileOf(upload.spaceId, id).let { if (!it.exists()) Files.createFile(it) } }
             }
         }
-        if (written > remaining) {
-            withContext(Dispatchers.IO) { Files.newByteChannel(file, StandardOpenOption.WRITE).use { it.truncate(offset) } }
-            throw ProblemException(Problem(title = "Chunk too large", status = 413, code = ProblemCodes.REQUEST_TOO_LARGE, detail = "The upload takes $remaining more bytes."))
+        val file = fileOf(upload.spaceId, id)
+        var at = offset
+        while (true) {
+            val bytes = body.arrived() ?: break
+            // For a body that did not say how long it is; what the limit left room for is kept.
+            if (at + bytes.size - offset > UPLOAD_CHUNK_LIMIT) throw PayloadTooLargeException(UPLOAD_CHUNK_LIMIT)
+            whereLeft(principal, upload, at) {
+                if (at + bytes.size > upload.size) {
+                    withContext(Dispatchers.IO) { Files.newByteChannel(file, StandardOpenOption.WRITE).use { it.truncate(offset) } }
+                    throw ProblemException(Problem(title = "Chunk too large", status = 413, code = ProblemCodes.REQUEST_TOO_LARGE, detail = "The upload takes ${upload.size - offset} more bytes."))
+                }
+                withContext(Dispatchers.IO) { Files.newOutputStream(file, StandardOpenOption.WRITE, StandardOpenOption.APPEND).use { it.write(bytes) } }
+            }
+            at += bytes.size
         }
-        val expires = clock.millis() + config.uploadTtl.toMillis()
-        db.write { it.update("UPDATE uploads SET expires_at = ? WHERE id = ?", expires, id) }
-        if (offset + written < upload.size) return@withLock upload.copy(offset = offset + written, expiresAt = Instant.ofEpochMilli(expires).toString())
-        finish(upload, file)
+        return whereLeft(principal, upload, at) {
+            val expires = clock.millis() + config.uploadTtl.toMillis()
+            db.write { it.update("UPDATE uploads SET expires_at = ? WHERE id = ?", expires, id) }
+            if (at < upload.size) upload.copy(offset = at, expiresAt = Instant.ofEpochMilli(expires).toString()) else finish(upload, file)
+        }
     }
+
+    /**
+     * The bytes that have arrived, at most [WRITE_SIZE] of them, or null at the end; waits for the
+     * first of them. None for [BlobsConfig.uploadIdle] is a 400 problem. The array is made only
+     * once there is something to put into it, so a request that waits costs next to nothing.
+     */
+    private suspend fun ByteReadChannel.arrived(): ByteArray? {
+        val more = withTimeoutOrNull(config.uploadIdle.toMillis()) { awaitContent() } ?: throw ProblemException(
+            Problem(
+                title = "Upload stalled",
+                status = 400,
+                code = ProblemCodes.REQUEST_INVALID,
+                detail = "No bytes came for ${config.uploadIdle.toSeconds()} seconds. What arrived is kept; ask for the offset and continue there.",
+            ),
+            // The rest of the chunk may still come on this connection, so it takes no other request.
+            headers = mapOf(HttpHeaders.Connection to "close"),
+        )
+        if (!more) return null
+        var bytes = ByteArray(0)
+        readAvailable(1) { source -> source.readByteArray(minOf(source.size, WRITE_SIZE).toInt()).also { bytes = it }.size }
+        return bytes
+    }
+
+    /** Runs [block] under the lock of [upload] if it still stands [at], where this request left it. */
+    private suspend fun <T> whereLeft(principal: Principal, upload: Upload, at: Long, block: suspend () -> T): T = lockFor(upload.id!!).withLock {
+        val file = fileOf(upload.spaceId, upload.id)
+        val stands = withContext(Dispatchers.IO) { file.exists() && file.fileSize() == at }
+        // Another request sent these bytes meanwhile, or finished the upload or cancelled it (then this is a 404).
+        if (!stands) throw wrongOffset(upload(principal, upload.id))
+        block()
+    }
+
+    private fun wrongOffset(upload: Upload) = ProblemException(
+        Problem(title = "Wrong offset", status = 409, code = BlobCodes.OFFSET_MISMATCH, detail = "The upload stands at ${upload.offset}."),
+        headers = mapOf(UPLOAD_OFFSET to upload.offset.toString()),
+    )
 
     private suspend fun finish(upload: Upload, file: Path): Upload {
         val actual = withContext(Dispatchers.IO) { sha256Of(file) }
@@ -182,22 +234,54 @@ public class Blobs(
             )
         }
         blobLock(upload.spaceId, upload.sha256).withLock {
-            store.put(upload.spaceId, upload.sha256, file)
-            db.write { connection ->
-                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", upload.spaceId, upload.sha256) { true } ?: false
-                if (!exists) {
-                    val now = clock.millis()
-                    // Unreferenced until an entity names it; the client pushes that entity next.
-                    connection.update(
-                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
-                        upload.spaceId, upload.sha256, upload.size, now, now,
-                    )
+            storingIn(upload.spaceId) {
+                store.put(upload.spaceId, upload.sha256, file)
+                db.write { connection ->
+                    val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", upload.spaceId, upload.sha256) { true } ?: false
+                    if (!exists) {
+                        val now = clock.millis()
+                        // Unreferenced until an entity names it; the client pushes that entity next.
+                        connection.update(
+                            "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                            upload.spaceId, upload.sha256, upload.size, now, now,
+                        )
+                    }
+                    connection.update("DELETE FROM uploads WHERE id = ?", upload.id)
                 }
-                connection.update("DELETE FROM uploads WHERE id = ?", upload.id)
             }
         }
         withContext(Dispatchers.IO) { file.deleteIfExists() }
         return upload.copy(offset = upload.size, complete = true, expiresAt = null)
+    }
+
+    /**
+     * Runs [block], which stores a blob's bytes in [spaceId] and then its row. The two are not one
+     * step, so the space can be deleted in between, and bytes that arrive after the store deleted
+     * the space would stay in it. So while this runs, [forgetSpaces] leaves its note in place, and
+     * what is noted once the block is through is deleted here. A space that is gone is a 404.
+     */
+    private suspend fun <T> storingIn(spaceId: String, block: suspend () -> T): T {
+        // Counted before the space is looked up: a deletion this does not see yet sees the count.
+        storing.merge(spaceId, 1, Int::plus)
+        try {
+            if (isGone(spaceId)) throw notFound("The space is gone.")
+            return block()
+        } catch (e: Exception) {
+            if (e is CancellationException || e is ProblemException || !isGone(spaceId)) throw e
+            throw notFound("The space is gone.")
+        } finally {
+            storing.computeIfPresent(spaceId) { _, count -> if (count > 1) count - 1 else null }
+            // Also when the client went away meanwhile.
+            withContext(NonCancellable) { if (isGone(spaceId)) forgetSpaces(listOf(spaceId)) }
+        }
+    }
+
+    /** Whether [spaceId] was deleted; false when the database does not say, as the note stays then. */
+    private suspend fun isGone(spaceId: String): Boolean = try {
+        db.read { connection -> connection.queryOne("SELECT 1 FROM spaces WHERE id = ?", spaceId) { true } } == null
+    } catch (e: SQLException) {
+        log.warn("Whether a space still exists could not be read", e)
+        false
     }
 
     /** Cancels upload [id] and drops what it received. */
@@ -270,19 +354,21 @@ public class Blobs(
                 Files.createDirectories(dir)
                 Files.createTempFile(dir, "made-", ".blob").also { Files.write(it, bytes) }
             }
-            try {
-                store.put(spaceId, hash, file)
-            } finally {
-                withContext(Dispatchers.IO) { file.deleteIfExists() }
-            }
-            db.write { connection ->
-                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
-                if (!exists) {
-                    val now = clock.millis()
-                    connection.update(
-                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
-                        spaceId, hash, size, now, now,
-                    )
+            storingIn(spaceId) {
+                try {
+                    store.put(spaceId, hash, file)
+                } finally {
+                    withContext(Dispatchers.IO) { file.deleteIfExists() }
+                }
+                db.write { connection ->
+                    val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
+                    if (!exists) {
+                        val now = clock.millis()
+                        connection.update(
+                            "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                            spaceId, hash, size, now, now,
+                        )
+                    }
                 }
             }
             hash
@@ -377,6 +463,10 @@ public class Blobs(
         }
     }
 
+    override fun spaceDeleted(connection: Connection, spaceId: String) {
+        connection.update("INSERT INTO erased_spaces (space_id, erased_at) VALUES (?, ?)", spaceId, clock.millis())
+    }
+
     // ---- retention ----
 
     /**
@@ -455,20 +545,31 @@ public class Blobs(
     }
 
     /**
-     * After [spaceIds] were deleted from the database (erasure), deletes their bytes and uploads.
-     * A failure is logged, not thrown: the account is gone, and the retention job's sweep of
-     * uploads and the operator's store keep what is left from being served.
+     * After [spaceIds] were deleted from the database (erasure), deletes their bytes and uploads,
+     * and then the note of them that [spaceDeleted] made; returns how many are done. A failure is
+     * logged, not thrown: the account is gone, and [forgetErased] tries again by the note.
      */
-    public suspend fun forgetSpaces(spaceIds: Collection<String>) {
+    public suspend fun forgetSpaces(spaceIds: Collection<String>): Int {
+        var done = 0
         for (space in spaceIds) {
+            // Asked before deleting: a blob on its way may arrive after it (see [storingIn]).
+            val more = storing.containsKey(space)
             try {
                 store.deleteSpace(space)
                 withContext(Dispatchers.IO) { deleteTree(uploadsDir.resolve(space)) }
+                if (!more) done += db.write { it.update("DELETE FROM erased_spaces WHERE space_id = ?", space) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                log.error("Deleting the blobs of an erased space failed", e)
+                log.error("Deleting the blobs of an erased space failed; the retention job tries again", e)
             }
         }
+        return done
     }
+
+    /** Deletes the bytes of erased spaces that are still in the store; the retention job calls it. Returns how many spaces are done. */
+    public suspend fun forgetErased(): Int =
+        forgetSpaces(db.read { connection -> connection.queryList("SELECT space_id FROM erased_spaces ORDER BY erased_at, space_id") { it.getString(1) } })
 
     /** Whether the store answers. */
     public suspend fun isReady(): Boolean = store.isReady()
@@ -490,6 +591,9 @@ public class Blobs(
     public companion object {
         /** The header that says where an upload stands (as in tus 1.0). */
         public const val UPLOAD_OFFSET: String = "Upload-Offset"
+
+        /** What an upload writes to its file at once, at most. */
+        private const val WRITE_SIZE = 64L * 1024
 
         private val WRITERS = setOf("owner", "editor")
         private val READERS = setOf("owner", "editor", "viewer")

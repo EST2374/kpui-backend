@@ -165,13 +165,16 @@ public fun rateLimited(retryAfterSeconds: Long): ProblemException = ProblemExcep
 )
 
 /**
- * The client's address, for rate limits only (never stored or logged). Behind a reverse proxy
+ * The client's address, of IPv6 its network ([networkOf]), for rate limits only (never stored or logged). Behind a reverse proxy
  * every request comes from the proxy, so with [trustForwarded] the address the proxy appended
- * to `X-Forwarded-For` is used: the last one, the only one a client cannot forge.
+ * to `X-Forwarded-For` is used: the last one, the only one a client cannot forge. A proxy may
+ * also append it as a header line of its own, so it is the last one of the last line.
  */
-public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String {
+public fun ApplicationCall.clientAddress(trustForwarded: Boolean): String = networkOf(peerAddress(trustForwarded))
+
+private fun ApplicationCall.peerAddress(trustForwarded: Boolean): String {
     if (trustForwarded) {
-        request.headers[HttpHeaders.XForwardedFor]?.split(',')?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        request.headers.getAll(HttpHeaders.XForwardedFor)?.lastOrNull()?.substringAfterLast(',')?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
     }
     return request.origin.remoteAddress
 }
@@ -195,16 +198,12 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             }
             val username = "user:" + Auth.usernameOf(request.username)
             val address = "addr:" + call.clientAddress(trustForwarded)
-            (limits.loginPerUsername.retryAfter(username) ?: limits.loginPerAddress.retryAfter(address))?.let { throw rateLimited(it) }
-            val session = try {
-                auth.login(request.username, request.password, request.device, request.totpCode)
-            } catch (e: ProblemException) {
-                // Asking for the code is no failure: the password was right.
-                if (e.problem.code != AuthCodes.TOTP_REQUIRED) {
-                    limits.loginPerUsername.failed(username)
-                    limits.loginPerAddress.failed(address)
+            // Asking for the code is no failure: the password was right.
+            val wrong = { e: ProblemException -> e.problem.code != AuthCodes.TOTP_REQUIRED }
+            val session = limits.loginPerUsername.attempt(username, wrong) {
+                limits.loginPerAddress.attempt(address, wrong) {
+                    auth.login(request.username, request.password, request.device, request.totpCode)
                 }
-                throw e
             }
             limits.loginPerUsername.succeeded(username)
             call.respond(session)
@@ -221,26 +220,14 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 device(request.device)
             }
             val address = "addr:" + call.clientAddress(trustForwarded)
-            limits.registerPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
-            val session = try {
-                auth.register(request)
-            } catch (e: ProblemException) {
-                limits.registerPerAddress.failed(address)
-                throw e
-            }
+            val session = limits.registerPerAddress.attempt(address) { auth.register(request) }
             call.respond(HttpStatusCode.Created, session)
         }
         post("/auth/refresh") {
             val request = call.receive<RefreshRequest>()
             validate { length("refresh_token", request.refreshToken, 1, 256) }
             val address = "addr:" + call.clientAddress(trustForwarded)
-            limits.refreshPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
-            val session = try {
-                auth.refresh(request.refreshToken)
-            } catch (e: ProblemException) {
-                limits.refreshPerAddress.failed(address)
-                throw e
-            }
+            val session = limits.refreshPerAddress.attempt(address) { auth.refresh(request.refreshToken) }
             call.respond(session)
         }
         post("/auth/link") {
@@ -250,13 +237,7 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 device(request.device)
             }
             val address = "addr:" + call.clientAddress(trustForwarded)
-            limits.linkPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
-            val session = try {
-                auth.link(request.code, request.device)
-            } catch (e: ProblemException) {
-                limits.linkPerAddress.failed(address)
-                throw e
-            }
+            val session = limits.linkPerAddress.attempt(address) { auth.link(request.code, request.device) }
             call.respond(session)
         }
 
@@ -269,13 +250,7 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
             val request = call.receive<PasskeySignIn>()
             validate { device(request.device) }
             val address = "addr:" + call.clientAddress(trustForwarded)
-            limits.loginPerAddress.retryAfter(address)?.let { throw rateLimited(it) }
-            val session = try {
-                passkeys.signIn(request)
-            } catch (e: ProblemException) {
-                if (e.problem.code == AuthCodes.PASSKEY_INVALID) limits.loginPerAddress.failed(address)
-                throw e
-            }
+            val session = limits.loginPerAddress.attempt(address, { it.problem.code == AuthCodes.PASSKEY_INVALID }) { passkeys.signIn(request) }
             call.respond(session)
         }
 
@@ -337,12 +312,8 @@ public fun Auth.install(routing: Route, trustForwarded: Boolean = false) {
                 }
                 // A wrong password counts as a failed sign-in of the account, as for erasure.
                 val key = "user:" + (auth.username(principal) ?: principal.accountId.toString())
-                limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
-                val created = try {
+                val created = limits.loginPerUsername.attempt(key, { it.problem.code == AuthCodes.PASSWORD_MISMATCH }) {
                     auth.createApiToken(principal, request)
-                } catch (e: ProblemException) {
-                    if (e.problem.code == AuthCodes.PASSWORD_MISMATCH) limits.loginPerUsername.failed(key)
-                    throw e
                 }
                 call.respond(HttpStatusCode.Created, created)
             }
@@ -424,13 +395,7 @@ private fun Route.assetLinks(passkeys: Passkeys) {
 internal suspend fun <T> Auth.withPasswordLimit(principal: Principal, request: ConfirmPassword, block: suspend (String) -> T): T {
     validate { length("password", request.password, 1, 1024) }
     val key = "user:" + (username(principal) ?: principal.accountId.toString())
-    limits.loginPerUsername.retryAfter(key)?.let { throw rateLimited(it) }
-    return try {
-        block(request.password)
-    } catch (e: ProblemException) {
-        if (e.problem.code == AuthCodes.PASSWORD_MISMATCH) limits.loginPerUsername.failed(key)
-        throw e
-    }
+    return limits.loginPerUsername.attempt(key, { it.problem.code == AuthCodes.PASSWORD_MISMATCH }) { block(request.password) }
 }
 
 private fun Validation.device(device: DeviceInfo) {

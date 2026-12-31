@@ -110,7 +110,8 @@ view list the invites nobody used yet, and withdraw one that went to the wrong p
 
 Someone who forgot their password gets a new one there with `admin reset-password <username>`,
 and with `--totp-off` when the phone with the authenticator app is gone too. Nobody else can: the
-server sends no mail.
+server sends no mail. Devices, API tokens and passkeys go on working, and the command says how many
+there are: after a stolen password, look through them in the app and remove what is not yours.
 
 ### Another reverse proxy
 
@@ -126,7 +127,9 @@ If the host already runs nginx, Traefik or another proxy, answer no to the quest
   and a `proxy_read_timeout` of a few minutes);
 - allow request bodies of 64 MiB, the largest chunk of an upload (nginx:
   `client_max_body_size 64m;`);
-- write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says.
+- write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says. Look at
+  its error log too: most proxies write the address and the URL of each request there that they could
+  not pass on, for example while the server restarts. The `Caddyfile` here takes both out.
 
 ## Passkeys
 
@@ -298,7 +301,8 @@ the job that applies them runs at start and then daily.
 ## Logs
 
 The server writes one JSON line per request to standard output, without paths, addresses or
-content. Docker keeps it; keep it 14 days with journald, in `/etc/docker/daemon.json`:
+content. Caddy logs only the requests it could not pass on, without the client's address, the URL and
+the headers. Docker keeps both logs; keep them 14 days with journald, in `/etc/docker/daemon.json`:
 
 ```json
 { "log-driver": "journald" }

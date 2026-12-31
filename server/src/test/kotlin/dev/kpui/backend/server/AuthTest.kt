@@ -461,6 +461,25 @@ class AuthTest {
     }
 
     @Test
+    fun guessesAtTheSameMomentAreLimitedLikeOnesAfterEachOther() = serverTest {
+        val session = signIn()
+        suspend fun atOnce(guess: suspend (Int) -> HttpResponse) =
+            coroutineScope { List(100) { async(Dispatchers.IO) { guess(it).status } }.awaitAll() }.groupingBy { it }.eachCount()
+
+        val logins = atOnce { login("alice", "guess-$it") }
+        assertEquals(setOf(HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests), logins.keys)
+        assertTrue(logins.getValue(HttpStatusCode.Unauthorized) <= 6, "$logins")
+
+        // The routes that ask for the password again share the count of the account.
+        clock.advance(Duration.ofMinutes(16))
+        val changes = atOnce { changePassword(session, "guess-$it", "another-long-password") }
+        assertEquals(setOf(HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests), changes.keys)
+        assertTrue(changes.getValue(HttpStatusCode.Forbidden) <= 6, "$changes")
+        login("alice", "one-more-guess")
+        assertEquals(HttpStatusCode.TooManyRequests, login("alice", "alice-password").status)
+    }
+
+    @Test
     fun guessingInvitesIsLimitedPerAddress() = serverTest(trustForwardedHeaders = true) {
         suspend fun register(address: String) = client.post("/api/v1/auth/register") {
             contentType(ContentType.Application.Json)

@@ -229,7 +229,9 @@ id, op: put|delete, base_rev, payload, payload_format, key_id, blob_refs}`.
   again is `applied` without a new revision.
 - Malformed mutations (ids that are not UUIDs, an unknown `op`) fail the whole push with 400
   before anything is applied; they are bugs, not conflicts. The body of a push may have up to
-  16 MiB.
+  16 MiB. It is checked and measured as text (`sync/PushBody.kt`), and each payload becomes a tree
+  only when its mutation is applied, since a tree takes up to forty times the memory of its text;
+  a payload over its collection's limit never does.
 
 ### Conflicts
 

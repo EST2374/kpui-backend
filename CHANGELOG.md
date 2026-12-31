@@ -6,6 +6,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 
 ## Unreleased
 
+- A large push takes a fraction of the memory: its changes are read one after the other, and one that
+  is over the size limit of its collection is refused without being read. A change with a long list
+  of wrong values is answered with the first 100 of them.
 - Releases: a tag `server-v<version>` publishes the image for amd64 and arm64 to
   `ghcr.io/est2374/kpui-backend`, signed and with a list of what is in it, once the smoke test has
   passed on both, and a GitHub Release that names the contract versions it serves

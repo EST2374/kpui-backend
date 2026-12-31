@@ -7,7 +7,13 @@ import dev.kpui.backend.auth.authenticated
 import dev.kpui.backend.auth.limitParameter
 import dev.kpui.backend.auth.principal
 import dev.kpui.backend.core.validate
-import io.ktor.server.request.receive
+import io.ktor.http.BadContentTypeFormatException
+import io.ktor.http.ContentType
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.CannotTransformContentToTypeException
+import io.ktor.server.request.contentType
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -19,6 +25,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.serialization.SerializationException
+import kotlin.reflect.typeOf
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -93,9 +101,28 @@ public fun SyncEngine.install(routing: Route, auth: Auth, heartbeat: Duration = 
                 call.respond(engine.pull(call.principal, token, only, limit))
             }
             post("/sync/push") {
-                val request = call.receive<PushRequest>()
-                call.respond(engine.push(call.principal, request.mutations))
+                call.respond(engine.push(call.principal, call.receivePush()))
             }
         }
+    }
+}
+
+/**
+ * The body of a push, taken apart by [PushBody] instead of decoded as a [PushRequest]. What is
+ * wrong with it is answered like for every other body: not JSON by its `Content-Type`, or not
+ * what it should be.
+ */
+private suspend fun ApplicationCall.receivePush(): PushBody {
+    val type = try {
+        request.contentType()
+    } catch (e: BadContentTypeFormatException) {
+        throw BadRequestException("Not a Content-Type", e)
+    }
+    if (!type.withoutParameters().match(ContentType.Application.Json)) throw CannotTransformContentToTypeException(typeOf<PushRequest>())
+    val text = receiveText()
+    return try {
+        PushBody.of(text)
+    } catch (e: SerializationException) {
+        throw BadRequestException("Not a PushRequest", e)
     }
 }

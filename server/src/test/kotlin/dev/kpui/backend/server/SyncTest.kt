@@ -24,6 +24,8 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.TextContent
 import io.ktor.http.contentType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -35,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -112,6 +115,34 @@ class SyncTest {
         val problem = KpuiJson.decodeFromString(Problem.serializer(), response.bodyAsText())
         assertEquals(ProblemCodes.REQUEST_INVALID, problem.code)
         assertTrue(problem.errors!!.any { it.field == "mutations[0].payload" })
+    }
+
+    @Test
+    fun aBodyThatIsNoPushIsABadRequestAndNothingOfItIsApplied() = syncTest {
+        val session = signIn()
+        val space = session.account.personalSpaceId
+        fun put() = putJson(space, UUID.randomUUID().toString(), "x")
+        suspend fun refused(body: String, type: ContentType? = ContentType.Application.Json) {
+            val response = client.post("/api/v1/sync/push") {
+                bearerAuth(session.accessToken)
+                setBody(if (type == null) ByteArrayContent(body.toByteArray()) else TextContent(body, type))
+            }
+            assertEquals(HttpStatusCode.BadRequest, response.status, body)
+            val problem = KpuiJson.decodeFromString(Problem.serializer(), response.bodyAsText())
+            assertEquals(ProblemCodes.REQUEST_INVALID, problem.code)
+            assertNull(problem.errors, body)
+        }
+        for (body in listOf(
+            "", "null", "[]", "{}", """{"mutations":null}""", """{"mutations":{}}""", """{"mutations":[1]}""",
+            """{"mutations":[${put()},{"mutation_id":"x"}]}""", // a field is missing
+            """{"mutations":[${put()},${put().replace("\"x\"", "\"x")}]}""", // a payload is broken
+            """{"mutations":[${put()}]""", """{"mutations":[${put()}]}}""",
+        )) refused(body)
+        refused("""{"mutations":[${put()}]}""", ContentType.Text.Plain)
+        refused("""{"mutations":[${put()}]}""", type = null)
+        assertEquals(emptyList(), pull(session).changes)
+        assertEquals(HttpStatusCode.OK, push(session, """ {"more":[{}], "mutations" : [ ${put()} ] } """).status)
+        assertEquals(1, pull(session).changes.size)
     }
 
     @Test

@@ -287,7 +287,10 @@ wrote them. A personal space is never shared, left or deleted.
   joined is pulled from its first change on (the space is new to the client, so its cursor
   starts at 0), and one it left is no longer pulled. Deleting a space removes its entities,
   references, blobs' rows, memberships and invitations in one transaction (foreign keys with
-  cascades), then its blobs from the store.
+  cascades), then its blobs from the store. The same transaction notes the space in
+  `erased_spaces`, and the note goes once the store has deleted the bytes: a store that does not
+  answer, a server that stops in between or an upload that is just ending leaves the note, and
+  the retention job works it off. Erasing an account deletes its spaces the same way.
 - **Events.** Every membership change (joining, leaving, removal, a new role, renaming,
   deletion) sends `event: spaces` with the space's id on the events streams of the accounts it
   concerns, which list their spaces again. The stream also reads the account's spaces again

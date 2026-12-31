@@ -94,7 +94,8 @@ public class Privacy(
                 auth.deleteAccount(connection, principal.accountId)
             }
         }
-        // The bytes are outside the database, so they go once its rows are gone for good.
+        // The bytes are outside the database, so they go once its rows are gone for good. If the
+        // store does not answer now, the retention job deletes them by the note the rows left.
         blobs?.forgetSpaces(erased)
         parts.forEach { it.accountErased() }
     }

@@ -10,6 +10,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `ghcr.io/est2374/kpui-backend`, signed and with a list of what is in it, once the smoke test has
   passed on both, and a GitHub Release that names the contract versions it serves
   (`docs/RELEASING.md`).
+- The files and photos of an erased account or a deleted space also leave the blob store when it does
+  not answer at that moment, the server stops in between, or an upload ends just then: the server
+  notes what is left and deletes it with the daily retention job. Before, they stayed in the store.
 - A server is set up with one command: `kpui-backend setup`, run from the image, asks for the domain
   and the parts, checks DNS and the ports, and writes the Compose file and `.env` with every secret
   generated. `kpui-backend admin first-account` then waits until the server is reachable and shows

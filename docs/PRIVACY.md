@@ -118,6 +118,7 @@ account is deleted, except its Matrix name (see there).
 | Live view (memory only, off by default) | the last 200 requests: what the request log below says of them, without the id, and whose they were (account and device); an admin is told the device of the own account's requests, and of all others only that another account asked | until 200 newer ones came; gone at restart |
 | The server's own backups (off by default; on with `scripts/laptop.sh`) | copies of the whole database, the files and photos and the certificate for the own network, readable by the server's user only, not encrypted; so also what was deleted or erased since | about four weeks while the server runs daily (rule 7); delete the folder to be rid of them at once |
 | Request log (standard output) | request id, method, route template, status, duration; no path, query, address, header or body | as the host keeps it: 14 days in the deployment guide |
+| The proxy's log (Caddy, standard output) | only of requests it could not pass on, for example while the server restarts: the time, the domain, the method and the reason; no address, URL or header | as the host keeps it, like the request log |
 
 Pictures are read on the server only when a client asks for it (`analyzePhoto`, for uploads
 from a browser or a desktop): the server reads the EXIF block and makes two thumbnails, stores

@@ -3,7 +3,8 @@
 # Matrix homeserver (signing in there, its backup, erasing an account there), and
 # checks that it becomes ready, survives a restart, stores and reads a blob, makes thumbnails of a
 # picture, checks a signature over a device's keys, stores a contact over CardDAV and an event
-# over CalDAV, backs up and restores, and goes unready (503) while PostgreSQL or S3 is down. CI
+# over CalDAV, backs up and restores, and goes unready (503) while PostgreSQL or S3 is down. Caddy,
+# which needs a domain, runs by itself: what it logs while the server is down names no client. CI
 # runs it after building the image; it catches what the tests cannot, such as a JDK module missing
 # from the jlink runtime or a container setting that breaks the SQLite driver.
 #
@@ -285,16 +286,43 @@ run() {
   echo "ok"
 }
 
+# Caddy with the shipped Caddyfile and no server behind it, as during an update: its log says that a
+# request could not be passed on, and neither who asked nor for what (docs/PRIVACY.md, rule 4). It
+# gets no network, so it needs no port here and asks nobody for a certificate.
+caddy_log() {
+  local log=""
+  echo "== caddy"
+  docker run -d --network none --name kpui-smoke-caddy -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+    -e KPUI_DOMAIN=http://localhost -e KPUI_ACME_EMAIL=nobody@kpui.invalid \
+    -e KPUI_NTFY_DOMAIN=http://ntfy.invalid -e KPUI_MATRIX_DOMAIN=http://matrix.invalid caddy:2-alpine >/dev/null
+  trap 'docker rm -f kpui-smoke-caddy >/dev/null' EXIT
+  for _ in $(seq 1 60); do
+    docker exec kpui-smoke-caddy wget -q -O /dev/null -U smoke-agent 'http://localhost/api/v1/sync/changes?token=smoke-token' 2>/dev/null || true
+    log="$(docker logs kpui-smoke-caddy 2>&1)"
+    if grep -q '"status":502' <<<"$log"; then break; fi
+    sleep 0.5
+  done
+  grep -q '"status":502' <<<"$log" || { echo "Caddy's log does not say that the server is down" >&2; return 1; }
+  if grep -E '"(remote|client)_ip"|"remote_port"|smoke-agent|smoke-token' <<<"$log" >&2; then
+    echo "Caddy logged who asked for what" >&2
+    return 1
+  fi
+  docker rm -f kpui-smoke-caddy >/dev/null
+  trap - EXIT
+  echo "ok"
+}
+
 if [[ "${KPUI_SMOKE_BUILD:-1}" != 0 ]]; then docker build --quiet -f deploy/Dockerfile -t kpui-backend:dev .; fi
 
 # Each of them by its name, or all of them.
-for name in "${@:-sqlite postgresql s3 matrix}"; do
+for name in "${@:-sqlite postgresql s3 matrix caddy}"; do
   for one in $name; do
     case "$one" in
       sqlite) run sqlite --local ;;
       postgresql) run postgresql --local --postgres ;;
       s3) run s3 --local --s3 ;;
       matrix) run matrix --local --chat smoke.test ;;
+      caddy) caddy_log ;;
       *) echo "no such run: $one" >&2; exit 2 ;;
     esac
   done

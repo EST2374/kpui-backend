@@ -126,7 +126,9 @@ If the host already runs nginx, Traefik or another proxy, answer no to the quest
   and a `proxy_read_timeout` of a few minutes);
 - allow request bodies of 64 MiB, the largest chunk of an upload (nginx:
   `client_max_body_size 64m;`);
-- write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says.
+- write no access log with client addresses, or drop them as `docs/PRIVACY.md` rule 4 says. Look at
+  its error log too: most proxies write the address and the URL of each request there that they could
+  not pass on, for example while the server restarts. The `Caddyfile` here takes both out.
 
 ## Passkeys
 
@@ -298,7 +300,8 @@ the job that applies them runs at start and then daily.
 ## Logs
 
 The server writes one JSON line per request to standard output, without paths, addresses or
-content. Docker keeps it; keep it 14 days with journald, in `/etc/docker/daemon.json`:
+content. Caddy logs only the requests it could not pass on, without the client's address, the URL and
+the headers. Docker keeps both logs; keep them 14 days with journald, in `/etc/docker/daemon.json`:
 
 ```json
 { "log-driver": "journald" }

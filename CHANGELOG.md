@@ -28,6 +28,12 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   `KPUI_CHAT_SERVER_NAME`, `KPUI_MATRIX_SECRET` as `KPUI_OIDC_CLIENT_SECRET` and `KPUI_MATRIX_TOKEN`
   as `KPUI_CHAT_TOKEN`. `backup.sh` and `restore.sh` take no list of Compose files any more, and a
   backup holds `.env`.
+- Caddy's log no longer names clients: for each request it could not pass on, for example while the
+  server restarts for an update, it wrote the address, the URL and the app. It still says that the
+  server could not be reached, when and why. An installation made before gets this with the new
+  `Caddyfile`, which lies in `deploy/`, and `docker compose restart caddy`.
+- Behind a proxy that adds the client's address as an `X-Forwarded-For` line of its own (HAProxy does),
+  the limits by address count that address and not one the client sent.
 - A push server that does not end its answer holds nothing up any more: sending a message ends after
   15 seconds or 64 KiB of answer, whichever comes first, counts as failed and is tried again later.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.

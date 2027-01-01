@@ -110,7 +110,8 @@ view list the invites nobody used yet, and withdraw one that went to the wrong p
 
 Someone who forgot their password gets a new one there with `admin reset-password <username>`,
 and with `--totp-off` when the phone with the authenticator app is gone too. Nobody else can: the
-server sends no mail.
+server sends no mail. Devices, API tokens and passkeys go on working, and the command says how many
+there are: after a stolen password, look through them in the app and remove what is not yours.
 
 ### Another reverse proxy
 

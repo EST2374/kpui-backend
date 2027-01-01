@@ -37,6 +37,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 - A push server that does not end its answer holds nothing up any more: sending a message ends after
   15 seconds or 64 KiB of answer, whichever comes first, counts as failed and is tried again later.
 - That the server is ready is no longer logged each time somebody asks (`/readyz`); that it is not, is.
+- Of a token refresh the server keeps the day and no longer the exact time, as `docs/PRIVACY.md`
+  promises for when a device was last seen; an update rounds what is stored already.
+- `admin reset-password` says how many devices, API tokens and passkeys can still use the account, so
+  that nobody takes a new password for enough after the old one was stolen.
 - An upload that stops sending ends after a minute with 400 `request.invalid` and keeps what arrived,
   and holds up neither other uploads nor anything else while it waits. The database has threads of
   its own, so work that waits for files, S3 or other servers never keeps a request from it.

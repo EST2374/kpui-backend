@@ -11,6 +11,7 @@ import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.auth.Tokens
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
+import dev.kpui.backend.db.queryList
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -30,6 +31,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -327,6 +329,25 @@ class AuthTest {
         // Both the copy and the legitimate device are out: the server cannot tell them apart.
         assertEquals(AuthCodes.SESSION_REVOKED, client.get("/api/v1/account") { bearerAuth(renewed.accessToken) }.problem().code)
         assertEquals(AuthCodes.SESSION_REVOKED, post("/api/v1/auth/refresh", """{"refresh_token":"${renewed.refreshToken}"}""").problem().code)
+    }
+
+    @Test
+    fun aRefreshIsKeptAsItsDayAndForAsLongAsATokenIsValid() = serverTest {
+        val session = signIn()
+        suspend fun days() = db.read { connection -> connection.queryList("SELECT used_at FROM used_refresh_tokens") { it.getLong(1) } }
+        clock.advance(Duration.ofHours(1))
+        val at = clock.instant()
+        post("/api/v1/auth/refresh", """{"refresh_token":"${session.refreshToken}"}""")
+        val midnight = at.truncatedTo(ChronoUnit.DAYS)
+        assertNotEquals(midnight, at, "the test's clock does not stand at midnight")
+        assertEquals(listOf(midnight.toEpochMilli()), days())
+
+        clock.advance(Duration.ofDays(90))
+        services.auth.purgeExpired(clock.instant().minus(Duration.ofDays(365)))
+        assertEquals(1, days().size, "90 days later to the hour a copy would still be noticed")
+        clock.advance(Duration.ofDays(1))
+        services.auth.purgeExpired(clock.instant().minus(Duration.ofDays(365)))
+        assertEquals(emptyList(), days())
     }
 
     @Test

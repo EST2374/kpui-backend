@@ -94,6 +94,27 @@ class DatabaseTest {
     }
 
     @Test
+    fun refreshesStoredBeforeAreRoundedToTheirDay() = runBlocking {
+        TestDatabases.open().use { db ->
+            val day = 1_768_435_200_000 // 2026-01-15T00:00:00Z
+            db.write { connection ->
+                connection.update("INSERT INTO accounts (id, username, display_name, password_hash, role, created_at) VALUES ('a', 'alice', 'Alice', '-', 'member', 0)")
+                connection.update(
+                    """INSERT INTO sessions (id, account_id, name, platform, created_at, last_seen_on, access_hash, access_expires_at, refresh_hash, refresh_expires_at)
+                       VALUES ('s', 'a', 'Phone', 'android', 0, '2026-01-15', 'x', 0, 'y', 0)""",
+                )
+                for (time in listOf(day, day + 1, day + 86_399_999, day + 86_400_000)) {
+                    connection.update("INSERT INTO used_refresh_tokens (token_hash, session_id, used_at) VALUES (?, 's', ?)", "$time", time)
+                }
+                // The migration itself, on rows like those of an older server.
+                connection.update(Database::class.java.getResource("/db/migration/common/V17__used_refresh_tokens_by_day.sql")!!.readText())
+            }
+            val days = db.read { connection -> connection.queryList("SELECT used_at FROM used_refresh_tokens ORDER BY used_at") { it.getLong(1) } }
+            assertEquals(listOf(day, day, day, day + 86_400_000), days)
+        }
+    }
+
+    @Test
     fun aClosedDatabaseIsNotReady() = runBlocking {
         val db = TestDatabases.open()
         db.close()

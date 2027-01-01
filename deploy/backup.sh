@@ -21,13 +21,16 @@ umask 077
 target="$(mkdir -p "$1" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 compose=(docker compose)
+# Asked once and kept: in a pipe to `grep -q`, which leaves at the first match, Compose can be ended
+# while it still writes, and with `pipefail` a service that is there then counts as missing.
+services="$("${compose[@]}" config --services)"
 
 if [[ -n "$(ls -A "$target")" ]]; then
   echo "$target is not empty; back up into a new directory" >&2
   exit 1
 fi
 
-if "${compose[@]}" config --services | grep -qx postgres; then
+if grep -qx postgres <<<"$services"; then
   # Custom format: compressed, and pg_restore can restore it into an existing database.
   "${compose[@]}" exec -T postgres pg_dump -U kpui -d kpui --format=custom > "$target/kpui.pgdump"
   echo "postgresql" > "$target/database"
@@ -44,7 +47,7 @@ else
   "${compose[@]}" exec -T server sh -c 'mkdir -p /data/blobs && tar -C /data -cf - blobs' > "$target/blobs.tar"
   echo "file" > "$target/blobs"
 fi
-if "${compose[@]}" config --services | grep -qx matrix; then
+if grep -qx matrix <<<"$services"; then
   # The homeserver makes a consistent copy of its database when it gets this signal
   # (`signal_execute` in matrix/tuwunel.toml). Its files never change once they are there, so
   # they are copied after the database, like the blobs. After kpui-backend's own database, so

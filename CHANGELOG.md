@@ -42,6 +42,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 - A report sent with the apps' feedback form can no longer refer to issues, pull requests or commits,
   in the project's repository or anyone else's: GitHub wrote "mentioned this issue" there in the
   project's name. Links to github.com in a report still open.
+- `backup.sh` no longer leaves out the chat's homeserver, or takes a PostgreSQL installation for a
+  SQLite one, when `docker compose` is slow to list the services, and `restore.sh` no longer refuses a
+  backup with "the installation has none" then. **Look into your last backups:** with the chat there
+  must be a `matrix.tar` in each.
 - The server can back itself up every day (`KPUI_BACKUPS=true`; `scripts/laptop.sh` turns it on): the
   database, the files and photos and the certificate, also before an update changes the database.
   The live view shows when the last backup was made. `laptop.sh backup [folder]` makes one at once,

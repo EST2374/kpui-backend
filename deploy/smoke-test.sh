@@ -255,22 +255,26 @@ run() {
   contact
   event
   matrix=""
-  if docker compose config --services | grep -qx matrix; then matrix_login; fi
+  # Kept in variables, here and for the log: a pipe to `grep -q`, which leaves at the first match, can
+  # fail with `pipefail` although there is one, and the part or the error would be passed over.
+  services="$(docker compose config --services)"
+  if grep -qx matrix <<<"$services"; then matrix_login; fi
   backup_and_restore
   if [[ -n "$matrix" ]]; then matrix_restored_and_erased; fi
-  if docker compose config --services | grep -qx postgres; then
+  if grep -qx postgres <<<"$services"; then
     docker compose stop postgres
     ready 503
     docker compose start postgres
     ready 200
   fi
-  if docker compose config --services | grep -qx s3; then
+  if grep -qx s3 <<<"$services"; then
     docker compose stop s3
     ready 503
     docker compose start s3
     ready 200
   fi
-  if docker compose logs server | grep -q '"level":"ERROR"'; then
+  logged="$(docker compose logs server)"
+  if grep -q '"level":"ERROR"' <<<"$logged"; then
     echo "The server logged errors" >&2
     return 1
   fi

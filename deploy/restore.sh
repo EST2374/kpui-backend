@@ -18,14 +18,17 @@ fi
 source_dir="$(cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 compose=(docker compose)
+# Asked once and kept: in a pipe to `grep -q`, which leaves at the first match, Compose can be ended
+# while it still writes, and with `pipefail` a service that is there then counts as missing.
+services="$("${compose[@]}" config --services)"
 
 kind="$(cat "$source_dir/database")"
-if "${compose[@]}" config --services | grep -qx postgres; then installed=postgresql; else installed=sqlite; fi
+if grep -qx postgres <<<"$services"; then installed=postgresql; else installed=sqlite; fi
 if [[ "$kind" != "$installed" ]]; then
   echo "The backup is of $kind, the installation runs $installed" >&2
   exit 1
 fi
-if [[ -f "$source_dir/matrix.tar" ]] && ! "${compose[@]}" config --services | grep -qx matrix; then
+if [[ -f "$source_dir/matrix.tar" ]] && ! grep -qx matrix <<<"$services"; then
   echo "The backup has a homeserver, the installation has none: it needs the profile matrix in .env" >&2
   exit 1
 fi

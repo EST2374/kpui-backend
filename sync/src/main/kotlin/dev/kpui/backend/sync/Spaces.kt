@@ -62,6 +62,7 @@ public class Spaces(
     /** Deletes a shared space with everything in it, at once; only its owner may. */
     public suspend fun delete(principal: Principal, spaceId: String) {
         val members = db.write { connection ->
+            sync.lock(connection, spaceId)
             val space = view(connection, principal, spaceId)
             requireOwner(space)
             requireShared(space)
@@ -91,6 +92,8 @@ public class Spaces(
      */
     public suspend fun changeRole(principal: Principal, spaceId: String, accountId: String, role: String): Member {
         val member = db.write { connection ->
+            // First of all: whoever waited here must see who the owner is by now.
+            sync.lock(connection, spaceId)
             requireOwner(view(connection, principal, spaceId))
             val self = accountId == principal.accountId.toString()
             if (self && role != ROLE_OWNER) throw ownerRequired()
@@ -113,6 +116,7 @@ public class Spaces(
      */
     public suspend fun removeMember(principal: Principal, spaceId: String, accountId: String) {
         db.write { connection ->
+            sync.lock(connection, spaceId)
             val space = view(connection, principal, spaceId)
             val self = accountId == principal.accountId.toString()
             when {
@@ -167,9 +171,11 @@ public class Spaces(
             val invitation = connection.queryOne(
                 "SELECT * FROM space_invitations WHERE token_hash = ? AND expires_at > ?",
                 Tokens.hash(token), clock.millis(),
-            ) { invitationRow(it) } ?: throw ProblemException(
-                Problem(title = "Invalid invitation", status = 403, code = SpaceCodes.INVITATION_INVALID, detail = "The invitation is unknown, used or expired."),
-            )
+            ) { invitationRow(it) } ?: throw invitationInvalid()
+            sync.lock(connection, invitation.spaceId)
+            // On PostgreSQL several can have found it, or it is being withdrawn: the row decides who
+            // uses it up. What fails below rolls this back, and the invitation stays open.
+            if (connection.update("DELETE FROM space_invitations WHERE id = ?", invitation.id) == 0) throw invitationInvalid()
             val account = principal.accountId.toString()
             if (connection.queryOne("SELECT 1 FROM space_members WHERE space_id = ? AND account_id = ?", invitation.spaceId, account) { true } != null) {
                 throw ProblemException(Problem(title = "Already a member", status = 409, code = SpaceCodes.ALREADY_MEMBER, detail = "The account is in the space already."))
@@ -178,7 +184,6 @@ public class Spaces(
             if (count >= MAX_MEMBERS) {
                 throw ProblemException(Problem(title = "Space full", status = 409, code = SpaceCodes.FULL, detail = "A space has at most $MAX_MEMBERS members."))
             }
-            connection.update("DELETE FROM space_invitations WHERE id = ?", invitation.id)
             connection.update(
                 "INSERT INTO space_members (space_id, account_id, role, joined_at) VALUES (?, ?, ?, ?)",
                 invitation.spaceId, account, invitation.role, clock.millis(),
@@ -250,6 +255,10 @@ public class Spaces(
     private fun requireShared(space: SpaceView) {
         if (space.kind != KIND_SHARED) throw personalSpace()
     }
+
+    private fun invitationInvalid() = ProblemException(
+        Problem(title = "Invalid invitation", status = 403, code = SpaceCodes.INVITATION_INVALID, detail = "The invitation is unknown, used or expired."),
+    )
 
     private fun personalSpace() = ProblemException(
         Problem(title = "Personal space", status = 409, code = SpaceCodes.PERSONAL_SPACE, detail = "The personal space cannot be shared, left or deleted."),

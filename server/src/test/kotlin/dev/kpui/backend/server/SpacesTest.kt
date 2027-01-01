@@ -1,10 +1,13 @@
 package dev.kpui.backend.server
 
+import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.blobs.Upload
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
+import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.db.queryOne
 import dev.kpui.backend.sync.ChangeBatch
 import dev.kpui.backend.sync.InvitationList
 import dev.kpui.backend.sync.Member
@@ -33,6 +36,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -50,6 +57,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -432,5 +440,70 @@ class SpacesTest {
         }
         assertEquals(0, gone)
         assertEquals(ProblemCodes.NOT_FOUND, client.get("/api/v1/spaces/$alone") { bearerAuth(bob.accessToken) }.problem().code)
+    }
+
+    /** Runs [work] all at once, each on a thread of its own, and returns what became of each. */
+    private suspend fun <T> atOnce(work: List<suspend () -> T>): List<Result<T>> = coroutineScope {
+        work.map { async(Dispatchers.IO) { runCatching { it() } } }.awaitAll()
+    }
+
+    private val SessionView.principal get() = Principal(UUID.fromString(account.id), UUID.fromString(device.id))
+
+    // The three below go to the services rather than through HTTP, so that the calls meet in the
+    // database, and several times, since whether they meet is up to the threads. SQLite has one
+    // writer, PostgreSQL has not.
+
+    @Test
+    fun oneInvitationLetsOneAccountInHoweverManyAskAtOnce() = serverTest {
+        val anna = signIn("anna")
+        val others = List(4) { signIn("guest$it") }
+        repeat(8) {
+            val space = createSpace(anna).id
+            val token = invite(anna, space).body<SpaceInvitation>().token!!
+            val answers = atOnce(others.map { other -> suspend { services.spaces.join(other.principal, token) } })
+            assertEquals(1, answers.count { it.isSuccess }, "$answers")
+            for (refused in answers.mapNotNull { it.exceptionOrNull() }) assertEquals(SpaceCodes.INVITATION_INVALID, assertIs<ProblemException>(refused).problem.code)
+            assertEquals(2, members(anna, space).size)
+        }
+    }
+
+    @Test
+    fun aSpaceHasOneOwnerWhateverHappensDuringItsHandover() = serverTest {
+        val anna = signIn("anna")
+        val bob = signIn("bob")
+        val cleo = signIn("cleo")
+        repeat(8) {
+            val space = createSpace(anna).id
+            add(anna, space, bob)
+            add(anna, space, cleo)
+            val handovers = atOnce(listOf(bob, cleo).map { to -> suspend { services.spaces.changeRole(anna.principal, space, to.account.id, Spaces.ROLE_OWNER) } })
+            assertEquals(1, handovers.count { it.isSuccess }, "$handovers")
+            assertEquals(1, members(anna, space).values.count { it == Spaces.ROLE_OWNER })
+        }
+        repeat(8) {
+            val space = createSpace(anna).id
+            add(anna, space, bob)
+            // Either Bob is gone first and there is nobody to hand it to, or he owns it and cannot leave.
+            val answers = atOnce(
+                listOf<suspend () -> Unit>(
+                    { services.spaces.changeRole(anna.principal, space, bob.account.id, Spaces.ROLE_OWNER) },
+                    { services.spaces.removeMember(bob.principal, space, bob.account.id) },
+                ),
+            )
+            assertEquals(1, answers.count { it.isSuccess }, "$answers")
+            assertEquals(1, members(anna, space).values.count { it == Spaces.ROLE_OWNER })
+        }
+    }
+
+    @Test
+    fun aSpaceGoesWithItsLastMembersEvenWhenTheyGoTogether() = serverTest {
+        repeat(6) { round ->
+            val pair = listOf("anna$round", "bob$round").map { signIn(it) }
+            val space = createSpace(pair[0]).id
+            add(pair[0], space, pair[1])
+            val answers = atOnce(pair.map { suspend { services.privacy.erase(it.principal, "${it.account.username}-password") } })
+            assertTrue(answers.all { it.isSuccess }, "$answers")
+            assertEquals(0, db.read { connection -> connection.queryOne("SELECT COUNT(*) FROM spaces") { it.getInt(1) } })
+        }
     }
 }

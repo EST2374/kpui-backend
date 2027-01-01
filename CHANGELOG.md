@@ -47,6 +47,10 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 - A request without a body, or with one that is not JSON by its `Content-Type`, is answered with
   400 `request.invalid` like every other malformed request. It was a 500 "Internal error" with a
   stack trace in the log, also for a caller who is not signed in.
+- One invitation to a shared space lets one account in also when several use it in the same moment, and
+  a space keeps exactly one owner when it is handed over twice at once, or handed to somebody who is
+  just leaving. When two members erase their accounts at once, a space only they had is deleted with
+  them (all PostgreSQL only).
 - A name with a NUL character in it (a username, a device, a space, a token) is answered with 400
   `request.invalid`, on both databases. On PostgreSQL it was a 500 "Internal error" with a stack
   trace in the log. The log no longer has PostgreSQL's detail of a failure, which quotes the row.

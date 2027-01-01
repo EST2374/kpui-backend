@@ -17,6 +17,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   and the parts, checks DNS and the ports, and writes the Compose file and `.env` with every secret
   generated. `kpui-backend admin first-account` then waits until the server is reachable and shows
   what the app needs for the admin's account, as a QR code too (`docs/DEPLOYMENT.md`, "First start").
+- The server's picture analysis no longer reads a BMP that holds a JPEG or PNG, or a TIFF compressed
+  as JPEG; it answers `photos.unsupported`, and the app makes the thumbnails. So the limits on a
+  picture's size hold for everything the server decodes.
 - One Compose file instead of seven: `COMPOSE_PROFILES` in `.env` says what runs beside the server
   (`caddy`, `postgres`, `s3`, `ntfy`, `matrix`), and the server takes all its settings from `.env`.
   **To move an installation over:** the volumes keep their names, so stop it, let `setup` write the

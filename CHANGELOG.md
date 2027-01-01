@@ -62,6 +62,11 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
   Everybody in one household shares a limit, as with IPv4.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
+- The export of an account has what was missing in it: uploads in progress (`uploads.json`), the
+  addresses of contacts and calendar items for other apps (`dav-addresses.json`), when the account
+  joined each space and when that was made, when each device's session expires and on which days it
+  refreshed its tokens, open codes for adding a device, and when TOTP was set up and last used. A
+  file that the store has lost is listed as missing; before, no export could be made any more.
 - The limits on failed sign-ins, registrations, device links and password confirmations hold also for
   requests sent at the same moment: an attempt counts from its beginning, and once the free failures
   are used up the attempts of an account or an address are checked one at a time.

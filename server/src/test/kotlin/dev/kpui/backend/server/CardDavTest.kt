@@ -423,6 +423,7 @@ class CardDavTest : DavFixture("addressbooks", CARD, "text/vcard", "Contacts", "
             generateSequence { input.nextEntry }.associate { it.name to input.readBytes().decodeToString() }
         }
         assertTrue("FN:Anna" in files.getValue("entities/${dav.session.account.personalSpaceId}.json"))
+        assertTrue("anna.vcf" in files.getValue("dav-addresses.json"))
         assertTrue("bert.vcf" in files.getValue("dav-removed.json"))
 
         services.privacy.erase(services.auth.authenticate(dav.session.accessToken), "alice-password")

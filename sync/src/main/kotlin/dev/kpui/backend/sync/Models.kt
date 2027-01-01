@@ -52,6 +52,10 @@ public object PayloadFormats {
 @Serializable
 public data class SpaceView(val id: String, val kind: String, val name: String, val role: String)
 
+/** A space in the export: as [SpaceView], with when it was made and when the account joined it. */
+@Serializable
+public data class ExportedSpace(val id: String, val kind: String, val name: String, val role: String, val createdAt: String, val joinedAt: String)
+
 /** `SpacePage`. */
 @Serializable
 public data class SpacePage(val items: List<SpaceView>, val nextCursor: String? = null)

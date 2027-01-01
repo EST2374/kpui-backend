@@ -528,6 +528,15 @@ public class Blobs(
 
     // ---- export and erasure ----
 
+    /** The uploads in progress that [principal]'s account started, for the export. */
+    public suspend fun uploadsOf(principal: Principal): List<ExportedUpload> = db.read { connection ->
+        connection.queryList("SELECT * FROM uploads WHERE account_id = ? ORDER BY created_at, id", principal.accountId.toString()) { row ->
+            uploadRow(row) to Instant.ofEpochMilli(row.getLong("created_at")).toString()
+        }
+    }.map { (upload, createdAt) ->
+        ExportedUpload(upload.id!!, upload.spaceId, upload.sha256, upload.size, upload.withOffset().offset, createdAt, upload.expiresAt!!)
+    }
+
     /** Every blob of [spaceId], for the export. */
     public suspend fun blobsOf(spaceId: String): List<BlobInfo> = db.read { connection ->
         connection.queryList("SELECT hash, size, created_at, unreferenced_since FROM blobs WHERE space_id = ? ORDER BY created_at, hash", spaceId) {

@@ -401,11 +401,16 @@ public class SyncEngine(
     // ---- export and erasure ----
 
     /** Every space [accountId] belongs to, with its role, for the export. */
-    public suspend fun spacesOf(accountId: UUID): List<SpaceView> = db.read { connection ->
+    public suspend fun spacesOf(accountId: UUID): List<ExportedSpace> = db.read { connection ->
         connection.queryList(
-            "SELECT s.id, s.kind, s.name, m.role FROM spaces s JOIN space_members m ON m.space_id = s.id WHERE m.account_id = ? ORDER BY s.id",
+            "SELECT s.id, s.kind, s.name, m.role, s.created_at, m.joined_at FROM spaces s JOIN space_members m ON m.space_id = s.id WHERE m.account_id = ? ORDER BY s.id",
             accountId.toString(),
-        ) { SpaceView(it.getString(1), it.getString(2), it.getString(3), it.getString(4)) }
+        ) {
+            ExportedSpace(
+                it.getString(1), it.getString(2), it.getString(3), it.getString(4),
+                createdAt = Instant.ofEpochMilli(it.getLong(5)).toString(), joinedAt = Instant.ofEpochMilli(it.getLong(6)).toString(),
+            )
+        }
     }
 
     /**

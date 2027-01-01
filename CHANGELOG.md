@@ -57,6 +57,9 @@ All notable changes to kpui-backend. The API contract's version (`info.version` 
 - "Back up now" in the live view backs the server up at once, for example before an update or before
   tidying up, and says when that failed. Contract 0.25.0: `makeBackup`, the code
   `server.backup_failed`.
+- The limits by address (signing in, invites, passkeys, feedback) count an IPv6 address by its first
+  64 bits, the network of one customer, so that changing the address within it starts nothing over.
+  Everybody in one household shares a limit, as with IPv4.
 - Admins see the invites nobody used yet and withdraw one that went to the wrong person: in the live
   view, and in the apps. Contract 0.24.0: `listInvites`, `withdrawInvite`, `Invite.id`.
 - The limits on failed sign-ins, registrations, device links and password confirmations hold also for

@@ -2,8 +2,12 @@ package dev.kpui.backend.auth
 
 import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.core.ProblemException
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.time.Clock
 import java.time.Duration
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -166,4 +170,25 @@ public class RequestLimiter(
     private companion object {
         const val SWEEP_ABOVE = 10_000
     }
+}
+
+private val IPV6 = Regex("[0-9A-Fa-f:][0-9A-Fa-f:.]*")
+
+/**
+ * What the limits count [address] as: an IPv4 address as it is, an IPv6 address by its first 64
+ * bits. That is the smallest network a provider gives to one customer, and any device in it picks
+ * the other 64 bits as it likes, so counted whole, one sender would never meet a limit. A
+ * household then shares a limit, as it does with IPv4 behind its router.
+ */
+internal fun networkOf(address: String): String {
+    val literal = address.removePrefix("[").substringBefore(']').substringBefore('%')
+    // Nothing else goes to InetAddress, which would ask DNS for a name.
+    if (':' !in literal || !IPV6.matches(literal)) return address
+    val parsed = try {
+        InetAddress.getByName(literal)
+    } catch (_: UnknownHostException) {
+        return address
+    }
+    // An IPv4 address written as IPv6 (`::ffff:192.0.2.1`) comes back as the IPv4 address it is.
+    return if (parsed is Inet6Address) HexFormat.of().formatHex(parsed.address, 0, 8) + "/64" else parsed.hostAddress
 }

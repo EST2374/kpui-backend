@@ -182,6 +182,11 @@ public class Database private constructor(
                 // Start without connecting: the server should come up and answer /readyz with
                 // 503 while the database is still starting (Compose, Kubernetes).
                 initializationFailTimeout = -1
+                if (config.dialect == Dialect.POSTGRESQL) {
+                    // The server's detail quotes the row ("Key (username)=(anna) already exists"),
+                    // and would take what people stored into the log with every failure.
+                    addDataSourceProperty("logServerErrorDetail", "false")
+                }
                 if (config.dialect == Dialect.SQLITE) {
                     // No connections opened ahead in the background: one switching a new file to
                     // WAL while Flyway migrates it can deadlock the two (SQLITE_BUSY at once).

@@ -4,6 +4,7 @@ import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.core.FieldError
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.Validation
 import dev.kpui.backend.core.invalidRequest
 import dev.kpui.backend.db.Database
 import dev.kpui.backend.db.Dialect
@@ -375,6 +376,7 @@ public class SyncEngine(
             if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
             if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
             if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
+            if (m.keyId?.contains(Validation.NUL) == true) errors += FieldError("$at.key_id", "must not have a NUL character")
             m.blobRefs?.let { refs ->
                 if (refs.size > MAX_BLOB_REFS) errors += FieldError("$at.blob_refs", "must have at most $MAX_BLOB_REFS items")
                 if (refs.toSet().size != refs.size) errors += FieldError("$at.blob_refs", "must not repeat a blob")

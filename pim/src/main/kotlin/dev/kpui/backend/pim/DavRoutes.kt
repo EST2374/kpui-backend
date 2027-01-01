@@ -8,6 +8,7 @@ import dev.kpui.backend.auth.principal
 import dev.kpui.backend.core.Problem
 import dev.kpui.backend.core.ProblemCodes
 import dev.kpui.backend.core.ProblemException
+import dev.kpui.backend.core.Validation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -155,7 +156,7 @@ private class DavRequest(private val store: DavStore, private val area: DavKind?
     private val kind: DavKind get() = area ?: throw notFound()
 
     /** The parts of the request's path after [DAV_PATH]. */
-    private val path: List<String> = parts(call.request.path()) ?: throw notFound()
+    private val path: List<String> = call.request.path().let { parts(it) ?: throw if ("%00" in it) malformed("Nothing can have this name.") else notFound() }
 
     /** Whether the client asked not to be told what a resource does not have (RFC 8144). */
     private val minimal = call.request.headers.getAll("Prefer").orEmpty().any { "return=minimal" in it }
@@ -473,11 +474,13 @@ private class DavRequest(private val store: DavStore, private val area: DavKind?
     private fun count(element: Element): Int =
         element.textContent.trim().toIntOrNull()?.takeIf { it in 1 until Int.MAX_VALUE } ?: throw malformed("nresults must be a positive number.")
 
-    /** The parts of [path] after [DAV_PATH], decoded; null if it is no path below it. */
+    /** The parts of [path] after [DAV_PATH], decoded; null if it is no path below it, or nothing can be there. */
     private fun parts(path: String): List<String>? {
         if (path != DAV_PATH && !path.startsWith("$DAV_PATH/")) return null
         return try {
             path.removePrefix(DAV_PATH).split('/').filter { it.isNotEmpty() }.map { it.decodeURLPart() }
+                // No name has one, and PostgreSQL would not even look for it.
+                .takeIf { parts -> parts.none { Validation.NUL in it } }
         } catch (_: IllegalArgumentException) {
             null
         }

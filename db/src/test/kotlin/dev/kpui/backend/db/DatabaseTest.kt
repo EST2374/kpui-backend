@@ -101,6 +101,17 @@ class DatabaseTest {
     }
 
     @Test
+    fun aFailureDoesNotQuoteWhatIsStored() = runBlocking {
+        TestDatabases.open().use { db ->
+            fun insert(connection: java.sql.Connection) =
+                connection.createStatement().use { it.executeUpdate("INSERT INTO server_state (name, value) VALUES ('anna', 'b')") }
+            db.write(::insert)
+            val failure = assertFailsWith<java.sql.SQLException> { db.write(::insert) }
+            assertFalse("anna" in failure.message.orEmpty(), failure.message)
+        }
+    }
+
+    @Test
     fun theDialectComesFromTheUrl() {
         assertEquals(Dialect.SQLITE, Dialect.of("jdbc:sqlite:/tmp/kpui.db"))
         assertEquals(Dialect.POSTGRESQL, Dialect.of("jdbc:postgresql://db/kpui"))

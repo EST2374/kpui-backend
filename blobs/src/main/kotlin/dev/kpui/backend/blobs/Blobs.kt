@@ -15,6 +15,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -30,10 +31,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.sql.Connection
+import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.HexFormat
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.fileSize
@@ -79,6 +82,9 @@ public class Blobs(
     // Two sets, because finishing an upload takes its blob's lock while holding the upload's.
     private val uploadLocks = Array(64) { Mutex() }
     private val blobLocks = Array(64) { Mutex() }
+
+    // How many blobs are being stored in each space right now, for erasure (see [storingIn]).
+    private val storing = ConcurrentHashMap<String, Int>()
 
     private fun lockFor(uploadId: String) = uploadLocks[Math.floorMod(uploadId.hashCode(), uploadLocks.size)]
 
@@ -228,22 +234,54 @@ public class Blobs(
             )
         }
         blobLock(upload.spaceId, upload.sha256).withLock {
-            store.put(upload.spaceId, upload.sha256, file)
-            db.write { connection ->
-                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", upload.spaceId, upload.sha256) { true } ?: false
-                if (!exists) {
-                    val now = clock.millis()
-                    // Unreferenced until an entity names it; the client pushes that entity next.
-                    connection.update(
-                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
-                        upload.spaceId, upload.sha256, upload.size, now, now,
-                    )
+            storingIn(upload.spaceId) {
+                store.put(upload.spaceId, upload.sha256, file)
+                db.write { connection ->
+                    val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", upload.spaceId, upload.sha256) { true } ?: false
+                    if (!exists) {
+                        val now = clock.millis()
+                        // Unreferenced until an entity names it; the client pushes that entity next.
+                        connection.update(
+                            "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                            upload.spaceId, upload.sha256, upload.size, now, now,
+                        )
+                    }
+                    connection.update("DELETE FROM uploads WHERE id = ?", upload.id)
                 }
-                connection.update("DELETE FROM uploads WHERE id = ?", upload.id)
             }
         }
         withContext(Dispatchers.IO) { file.deleteIfExists() }
         return upload.copy(offset = upload.size, complete = true, expiresAt = null)
+    }
+
+    /**
+     * Runs [block], which stores a blob's bytes in [spaceId] and then its row. The two are not one
+     * step, so the space can be deleted in between, and bytes that arrive after the store deleted
+     * the space would stay in it. So while this runs, [forgetSpaces] leaves its note in place, and
+     * what is noted once the block is through is deleted here. A space that is gone is a 404.
+     */
+    private suspend fun <T> storingIn(spaceId: String, block: suspend () -> T): T {
+        // Counted before the space is looked up: a deletion this does not see yet sees the count.
+        storing.merge(spaceId, 1, Int::plus)
+        try {
+            if (isGone(spaceId)) throw notFound("The space is gone.")
+            return block()
+        } catch (e: Exception) {
+            if (e is CancellationException || e is ProblemException || !isGone(spaceId)) throw e
+            throw notFound("The space is gone.")
+        } finally {
+            storing.computeIfPresent(spaceId) { _, count -> if (count > 1) count - 1 else null }
+            // Also when the client went away meanwhile.
+            withContext(NonCancellable) { if (isGone(spaceId)) forgetSpaces(listOf(spaceId)) }
+        }
+    }
+
+    /** Whether [spaceId] was deleted; false when the database does not say, as the note stays then. */
+    private suspend fun isGone(spaceId: String): Boolean = try {
+        db.read { connection -> connection.queryOne("SELECT 1 FROM spaces WHERE id = ?", spaceId) { true } } == null
+    } catch (e: SQLException) {
+        log.warn("Whether a space still exists could not be read", e)
+        false
     }
 
     /** Cancels upload [id] and drops what it received. */
@@ -316,19 +354,21 @@ public class Blobs(
                 Files.createDirectories(dir)
                 Files.createTempFile(dir, "made-", ".blob").also { Files.write(it, bytes) }
             }
-            try {
-                store.put(spaceId, hash, file)
-            } finally {
-                withContext(Dispatchers.IO) { file.deleteIfExists() }
-            }
-            db.write { connection ->
-                val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
-                if (!exists) {
-                    val now = clock.millis()
-                    connection.update(
-                        "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
-                        spaceId, hash, size, now, now,
-                    )
+            storingIn(spaceId) {
+                try {
+                    store.put(spaceId, hash, file)
+                } finally {
+                    withContext(Dispatchers.IO) { file.deleteIfExists() }
+                }
+                db.write { connection ->
+                    val exists = connection.queryOne("SELECT 1 FROM blobs WHERE space_id = ? AND hash = ?", spaceId, hash) { true } ?: false
+                    if (!exists) {
+                        val now = clock.millis()
+                        connection.update(
+                            "INSERT INTO blobs (space_id, hash, size, created_at, unreferenced_since) VALUES (?, ?, ?, ?, ?)",
+                            spaceId, hash, size, now, now,
+                        )
+                    }
                 }
             }
             hash
@@ -423,6 +463,10 @@ public class Blobs(
         }
     }
 
+    override fun spaceDeleted(connection: Connection, spaceId: String) {
+        connection.update("INSERT INTO erased_spaces (space_id, erased_at) VALUES (?, ?)", spaceId, clock.millis())
+    }
+
     // ---- retention ----
 
     /**
@@ -492,20 +536,31 @@ public class Blobs(
     }
 
     /**
-     * After [spaceIds] were deleted from the database (erasure), deletes their bytes and uploads.
-     * A failure is logged, not thrown: the account is gone, and the retention job's sweep of
-     * uploads and the operator's store keep what is left from being served.
+     * After [spaceIds] were deleted from the database (erasure), deletes their bytes and uploads,
+     * and then the note of them that [spaceDeleted] made; returns how many are done. A failure is
+     * logged, not thrown: the account is gone, and [forgetErased] tries again by the note.
      */
-    public suspend fun forgetSpaces(spaceIds: Collection<String>) {
+    public suspend fun forgetSpaces(spaceIds: Collection<String>): Int {
+        var done = 0
         for (space in spaceIds) {
+            // Asked before deleting: a blob on its way may arrive after it (see [storingIn]).
+            val more = storing.containsKey(space)
             try {
                 store.deleteSpace(space)
                 withContext(Dispatchers.IO) { deleteTree(uploadsDir.resolve(space)) }
+                if (!more) done += db.write { it.update("DELETE FROM erased_spaces WHERE space_id = ?", space) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                log.error("Deleting the blobs of an erased space failed", e)
+                log.error("Deleting the blobs of an erased space failed; the retention job tries again", e)
             }
         }
+        return done
     }
+
+    /** Deletes the bytes of erased spaces that are still in the store; the retention job calls it. Returns how many spaces are done. */
+    public suspend fun forgetErased(): Int =
+        forgetSpaces(db.read { connection -> connection.queryList("SELECT space_id FROM erased_spaces ORDER BY erased_at, space_id") { it.getString(1) } })
 
     /** Whether the store answers. */
     public suspend fun isReady(): Boolean = store.isReady()

@@ -458,9 +458,17 @@ public class SyncEngine(
                AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)""",
             accountId.toString(), accountId.toString(),
         ) { it.getString(1) }
-        // Entities and memberships go with their space (ON DELETE CASCADE).
-        alone.forEach { connection.update("DELETE FROM spaces WHERE id = ?", it) }
+        alone.forEach { deleteSpace(connection, it) }
         return alone
+    }
+
+    /**
+     * Inside the caller's transaction, deletes [spaceId]. Entities, references, blobs' rows,
+     * memberships and invitations go with it (ON DELETE CASCADE); its blobs' bytes afterwards.
+     */
+    internal fun deleteSpace(connection: Connection, spaceId: String) {
+        blobLinks.spaceDeleted(connection, spaceId)
+        connection.update("DELETE FROM spaces WHERE id = ?", spaceId)
     }
 
     // ---- retention ----

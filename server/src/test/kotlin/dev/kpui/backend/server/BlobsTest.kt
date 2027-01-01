@@ -6,11 +6,13 @@ import dev.kpui.backend.auth.Principal
 import dev.kpui.backend.auth.Roles
 import dev.kpui.backend.auth.SessionView
 import dev.kpui.backend.blobs.BlobCodes
+import dev.kpui.backend.blobs.BlobStore
 import dev.kpui.backend.blobs.BlobsConfig
 import dev.kpui.backend.blobs.FileBlobStore
 import dev.kpui.backend.blobs.Storage
 import dev.kpui.backend.blobs.Upload
 import dev.kpui.backend.core.Problem
+import dev.kpui.backend.db.queryList
 import dev.kpui.backend.sync.ChangeBatch
 import dev.kpui.backend.sync.MutationResult
 import dev.kpui.backend.sync.PushResponse
@@ -31,13 +33,18 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -48,6 +55,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -380,5 +388,93 @@ class BlobsTest {
         )
         assertFailsWith<NoSuchFileException> { services.blobs.open(alice.space, hash, 0, 1).use { it.readBytes() } }
         assertNull(db.read { c -> c.prepareStatement("SELECT 1 FROM uploads").use { s -> s.executeQuery().use { if (it.next()) 1 else null } } })
+    }
+
+    private suspend fun ServerTest.erase(session: SessionView): HttpResponse = client.delete("/api/v1/account") {
+        bearerAuth(session.accessToken)
+        contentType(ContentType.Application.Json)
+        setBody("""{"password":"${session.account.username}-password"}""")
+    }
+
+    /** The spaces whose bytes the server still has to delete. */
+    private suspend fun ServerTest.stillToDelete(): List<String> =
+        db.read { connection -> connection.queryList("SELECT space_id FROM erased_spaces") { it.getString(1) } }
+
+    /** A store like S3 in what matters here: it may not answer, and a blob takes a while to arrive. */
+    private class DistantStore(private val files: BlobStore = FileBlobStore(Files.createTempDirectory("kpui-distant"))) : BlobStore by files {
+        var reachable = true
+
+        /** While set, a blob is sent off, [sent] completes, and it arrives once [arrive] does. */
+        var slow = false
+        val sent = CompletableDeferred<Unit>()
+        val arrive = CompletableDeferred<Unit>()
+
+        override suspend fun put(spaceId: String, hash: String, file: Path) {
+            if (!slow) return files.put(spaceId, hash, file)
+            val onItsWay = Files.createTempFile("kpui-distant", ".blob")
+            Files.write(onItsWay, Files.readAllBytes(file))
+            sent.complete(Unit)
+            arrive.await()
+            files.put(spaceId, hash, onItsWay)
+        }
+
+        override suspend fun deleteSpace(spaceId: String) {
+            if (!reachable) throw IOException("The store does not answer")
+            files.deleteSpace(spaceId)
+        }
+
+        suspend fun holds(spaceId: String, hash: String): Boolean = try {
+            files.open(spaceId, hash, 0, 1).close()
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        }
+    }
+
+    @Test
+    fun whatTheStoreCouldNotDeleteGoesWithTheRetentionJob() {
+        val store = DistantStore()
+        serverTest(blobStore = store) {
+            val alice = signIn("alice")
+            val bob = signIn("bob")
+            val hers = upload(alice, "Alice's photo".toByteArray())
+            val his = upload(bob, "Bob's photo".toByteArray())
+
+            store.reachable = false
+            assertEquals(HttpStatusCode.NoContent, erase(alice).status)
+            assertTrue(store.holds(alice.space, hers), "the store did not answer")
+            assertEquals(listOf(alice.space), stillToDelete())
+            assertEquals(0, services.retention.runOnce().erasedSpaces, "it still does not")
+            assertEquals(listOf(alice.space), stillToDelete())
+
+            store.reachable = true
+            assertEquals(1, services.retention.runOnce().erasedSpaces)
+            assertFalse(store.holds(alice.space, hers))
+            assertEquals(emptyList(), stillToDelete())
+            assertEquals(0, services.retention.runOnce().erasedSpaces, "nothing is left to do")
+            assertTrue(store.holds(bob.space, his), "nobody else's files are touched")
+        }
+    }
+
+    @Test
+    fun anUploadThatEndsDuringTheErasureLeavesNothingInTheStore() {
+        val store = DistantStore()
+        serverTest(blobStore = store) {
+            val alice = signIn()
+            val bytes = "a photo on its way".toByteArray()
+            val hash = sha256(bytes)
+            val upload = create(alice, hash, bytes.size.toLong()).body<Upload>()
+            store.slow = true
+            coroutineScope {
+                val answer = async { send(alice, upload.id!!, 0, bytes) }
+                store.sent.await()
+                assertEquals(HttpStatusCode.NoContent, erase(alice).status)
+                assertEquals(listOf(alice.space), stillToDelete(), "noted until the last blob on its way has arrived")
+                store.arrive.complete(Unit)
+                assertEquals(HttpStatusCode.NotFound, answer.await().status)
+            }
+            assertFalse(store.holds(alice.space, hash))
+            assertEquals(emptyList(), stillToDelete())
+        }
     }
 }

@@ -52,7 +52,9 @@ These are checked in review (`security-reviewer`) and, where possible, by tests.
      the spaces where it was the only member with all their entities, its sessions, its
      memberships and its remembered mutation results at once, in one transaction, not as
      tombstones; then the files and photos of those spaces and its uploads in progress from
-     the blob store. Its devices are signed out by it. A shared space it owned with others
+     the blob store. If the store does not answer then, or the server stops, the same transaction
+     has noted which spaces are left (`erased_spaces`), and the retention job deletes them at its
+     next run. Its devices are signed out by it. A shared space it owned with others
      passes to the member who has been in it longest, editors first; what it wrote in shared
      spaces stays there, since it belongs to the space. Invites and invitations it made stay
      usable until they expire but no longer name it. Its Matrix user is erased as "The homeserver" below
@@ -97,6 +99,7 @@ account is deleted, except its Matrix name (see there).
 | Contacts and calendar items by address (`dav_resources`, `dav_removed`) | derived from them, for CardDAV and CalDAV: which address book or calendar each is in, the last part of its address and its `UID`; of deleted or moved ones only that last part of the address (often the `UID`, never the name, unless the client named it so), which the export lists in `dav-removed.json` | as long as the item; removed ones as long as deleted entities |
 | Entities' blob references (`entity_blobs`, `blob_refs`) | which files and photos an item refers to, by SHA-256 | as long as the item refers to them |
 | Blobs (`blobs` and the blob store) | the bytes of files and photos (ciphertext once encrypted), their SHA-256, size and upload time | while an item refers to them; then 7 days |
+| Erased spaces (`erased_spaces`) | the random id of a space that was deleted and whose files are still to be deleted from the blob store, and when; nothing says whose it was | until the store has deleted them: at once, or with the retention job once the store answers |
 | Uploads (`uploads` and files in the data directory) | the bytes received so far, the announced SHA-256 and size, who started it | until done, cancelled, or 24 hours without a chunk |
 | Push endpoints (`push_subscriptions`) | per device session: the address its UnifiedPush distributor gave it, the device's public key and secret for encrypting messages, when it was set, since when it fails | until the device signs out, sets another or none, or 30 days after it began to fail |
 | Device keys (`device_keys`) | per device session: its public keys for encryption (X25519) and signing (Ed25519), when they were set | until the device's session is purged or the account is erased |

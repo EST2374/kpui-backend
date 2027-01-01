@@ -55,6 +55,10 @@ public data class DatabaseConfig(
  * reads use a pool of their own beside it (WAL mode lets them run during a write). On PostgreSQL
  * both use the same pool.
  *
+ * Each pool has threads of its own, as many as connections. On the threads that everything else
+ * blocks (files, S3, other servers), enough of that work would keep the database from everybody.
+ * And with a set for each pool, writes that wait for the one SQLite writer keep no read waiting.
+ *
  * The blocks are not suspending on purpose: a transaction must never wait for anything but the
  * database while it holds the (SQLite) writer.
  */
@@ -67,13 +71,17 @@ public class Database private constructor(
     /** The dialect, for the few queries that differ. */
     public val dialect: Dialect = config.dialect
 
+    // A view of the IO dispatcher is not bound by its 64 threads: it gets more beside them.
+    private val readerThreads = Dispatchers.IO.limitedParallelism(reader.maximumPoolSize)
+    private val writerThreads = if (writer === reader) readerThreads else Dispatchers.IO.limitedParallelism(writer.maximumPoolSize)
+
     /** Runs [block] on a connection for reading. Writing there is a bug that SQLite does not stop. */
-    public suspend fun <T> read(block: (Connection) -> T): T = withContext(Dispatchers.IO) {
+    public suspend fun <T> read(block: (Connection) -> T): T = withContext(readerThreads) {
         reader.connection.use(block)
     }
 
     /** Runs [block] in a transaction, committed when it returns and rolled back when it throws. */
-    public suspend fun <T> write(block: (Connection) -> T): T = withContext(Dispatchers.IO) {
+    public suspend fun <T> write(block: (Connection) -> T): T = withContext(writerThreads) {
         writer.connection.use { connection ->
             connection.autoCommit = false
             try {

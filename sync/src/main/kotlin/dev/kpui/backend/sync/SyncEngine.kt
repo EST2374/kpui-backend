@@ -15,6 +15,8 @@ import dev.kpui.backend.db.update
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
@@ -51,6 +53,10 @@ public class SyncEngine(
 
     /** Every committed change, as a space and its new sequence; the events stream reads it. */
     public val changeEvents: SharedFlow<ChangeEvent> = changes.asSharedFlow()
+
+    // As a tree a payload takes up to forty times its size: two of the largest ones at a time, for
+    // however many devices push at once.
+    private val largePayloads = Semaphore(2)
 
     private val memberships = MutableSharedFlow<MembershipEvent>(extraBufferCapacity = 256)
 
@@ -195,17 +201,35 @@ public class SyncEngine(
      * Malformed mutations fail the whole request (400) before anything is applied; mutations that
      * cannot be applied (no access, an invalid payload) are `rejected` one by one.
      */
-    public suspend fun push(principal: Principal, mutations: List<Mutation>): PushResponse {
-        checkShape(mutations)
-        return PushResponse(mutations.map { pushOne(principal, it) })
+    public suspend fun push(principal: Principal, mutations: List<Mutation>): PushResponse = push(principal, PushBody.of(mutations))
+
+    /** The same for the mutations of a request's body, whose payloads are read one after the other. */
+    internal suspend fun push(principal: Principal, body: PushBody): PushResponse {
+        checkShape(body)
+        return PushResponse(body.mutations.map { pushOne(principal, it) })
     }
 
-    private suspend fun pushOne(principal: Principal, mutation: Mutation): MutationResult {
-        val session = principal.sessionId.toString()
+    /**
+     * Reads the payload of [incoming] and applies it. A payload that is not looked at, because it
+     * is too large or its collection unknown or the entity deleted, is never read.
+     */
+    private suspend fun pushOne(principal: Principal, incoming: IncomingMutation): MutationResult {
+        val bare = incoming.mutation
+        val refusal = sizeProblem(bare, incoming.payload?.size ?: 0)
+        val payload = incoming.payload
+        if (refusal != null || payload == null || bare.op == OP_DELETE) return pushOne(principal, bare, null, refusal)
         // Checked outside the transaction: schema checks of large payloads must not hold the
         // (SQLite) writer.
-        val payloadText = mutation.payload?.toString()
-        val rejection = payloadProblem(mutation, payloadText)
+        suspend fun read(): MutationResult {
+            val mutation = bare.copy(payload = payload.read())
+            return pushOne(principal, mutation, mutation.payload.toString(), payloadProblem(mutation))
+        }
+        return if (payload.size < LARGE_PAYLOAD) read() else largePayloads.withPermit { read() }
+    }
+
+    /** Applies [mutation], whose payload is [payloadText] as it is stored, unless there is a [rejection] of it. */
+    private suspend fun pushOne(principal: Principal, mutation: Mutation, payloadText: String?, rejection: MutationResult?): MutationResult {
+        val session = principal.sessionId.toString()
         var event: ChangeEvent? = null
         val result = db.write { connection ->
             lock(connection, mutation.spaceId)
@@ -338,15 +362,17 @@ public class SyncEngine(
         return if (known) null else rejected(mutation, SyncCodes.UNKNOWN_KEY, 422, "The space has no key ${mutation.keyId}; its current key is $current.")
     }
 
-    /** Why the payload of [mutation] cannot be stored, or null if it can. */
-    private fun payloadProblem(mutation: Mutation, payloadText: String?): MutationResult? {
+    /** Why a payload of [size] bytes cannot be stored for [mutation], whatever is in it, or null. */
+    private fun sizeProblem(mutation: Mutation, size: Int): MutationResult? {
         val collection = collections[mutation.collection]
             ?: return rejected(mutation, SyncCodes.UNKNOWN_COLLECTION, 422, "The server does not know the collection ${mutation.collection}.")
-        if (mutation.op == OP_DELETE) return null
-        val size = payloadText?.toByteArray(Charsets.UTF_8)?.size ?: 0
-        if (size > collection.maxPayloadBytes) {
-            return rejected(mutation, SyncCodes.PAYLOAD_TOO_LARGE, 413, "The payload has $size bytes; ${collection.name} takes at most ${collection.maxPayloadBytes}.")
-        }
+        if (mutation.op == OP_DELETE || size <= collection.maxPayloadBytes) return null
+        return rejected(mutation, SyncCodes.PAYLOAD_TOO_LARGE, 413, "The payload has $size bytes; ${collection.name} takes at most ${collection.maxPayloadBytes}.")
+    }
+
+    /** Why the payload of [mutation], which passed [sizeProblem], cannot be stored, or null if it can. */
+    private fun payloadProblem(mutation: Mutation): MutationResult? {
+        val collection = collections[mutation.collection] ?: error("a collection that is gone")
         val payload = mutation.payload
         return when (mutation.payloadFormat ?: PayloadFormats.JSON) {
             PayloadFormats.JSON -> {
@@ -365,17 +391,18 @@ public class SyncEngine(
     }
 
     /** The checks that need no database; a failure is the client's bug and fails the request. */
-    private fun checkShape(mutations: List<Mutation>) {
+    private fun checkShape(body: PushBody) {
         val errors = mutableListOf<FieldError>()
-        if (mutations.isEmpty() || mutations.size > MAX_MUTATIONS) errors += FieldError("mutations", "must have 1 to $MAX_MUTATIONS items")
-        mutations.forEachIndexed { index, m ->
+        if (body.count == 0 || body.count > MAX_MUTATIONS) errors += FieldError("mutations", "must have 1 to $MAX_MUTATIONS items")
+        body.mutations.forEachIndexed { index, incoming ->
+            val m = incoming.mutation
             val at = "mutations[$index]"
             if (!isUuid(m.mutationId)) errors += FieldError("$at.mutation_id", "must be a UUID")
             if (!isUuid(m.spaceId)) errors += FieldError("$at.space_id", "must be a UUID")
             if (!isUuid(m.id)) errors += FieldError("$at.id", "must be a UUID")
             if (!COLLECTION.matches(m.collection)) errors += FieldError("$at.collection", "is not a collection name")
             if (m.op != OP_PUT && m.op != OP_DELETE) errors += FieldError("$at.op", "must be put or delete")
-            if (m.op == OP_PUT && (m.payload == null || m.payload is JsonNull)) errors += FieldError("$at.payload", "is required for put")
+            if (m.op == OP_PUT && incoming.payload == null) errors += FieldError("$at.payload", "is required for put")
             if ((m.keyId?.length ?: 0) > 128) errors += FieldError("$at.key_id", "must have at most 128 characters")
             if (m.keyId?.contains(Validation.NUL) == true) errors += FieldError("$at.key_id", "must not have a NUL character")
             m.blobRefs?.let { refs ->
@@ -389,7 +416,7 @@ public class SyncEngine(
                 (base is JsonPrimitive && !base.isString && (base.longOrNull ?: 0) >= 1)
             if (!baseOk) errors += FieldError("$at.base_rev", "must be a revision, null or \"*\"")
         }
-        if (mutations.map { it.mutationId }.toSet().size != mutations.size) errors += FieldError("mutations", "mutation_id must be unique within a push")
+        if (body.mutations.distinctBy { it.mutation.mutationId }.size != body.mutations.size) errors += FieldError("mutations", "mutation_id must be unique within a push")
         if (errors.isNotEmpty()) throw invalidRequest(errors)
     }
 
@@ -564,6 +591,9 @@ public class SyncEngine(
 
         /** How long mutation results are remembered by default. */
         public val MUTATION_RESULT_RETENTION: Duration = Duration.ofDays(30)
+
+        /** From this many bytes on, only so many payloads are read at once ([largePayloads]). */
+        private const val LARGE_PAYLOAD = 256 * 1024
 
         private const val OP_PUT = "put"
         internal const val OP_DELETE = "delete"
